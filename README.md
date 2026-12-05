@@ -1,94 +1,65 @@
-# Wayfarer — AI Travel Planner
+# Wayfarer
 
-An agentic AI travel planner with a FastAPI backend that supports Gemini and
-OpenRouter and NVIDIA Direct, with 15 tool-calling functions (places,
-routing, weather, flights, hotels, events, travel requirements, currency, budget,
-itinerary optimization/validation/modification), and a React + Vite frontend that
-shows the agent's research happening live and renders the resulting itinerary,
-budget and map.
+Wayfarer is a local AI travel planner. Chat with it to research a trip and build a day-by-day itinerary with flight and hotel options, a budget, and a map. The React interface shows research progress as the FastAPI backend works. Trips and chat history are saved in SQLite.
 
-Single-user, no auth, no separate database server — everything is stored in a
-local SQLite file (`backend/travel_agent.db`).
+## Run locally
 
-## Setup
+Use Python 3.11 and a Node.js version supported by Vite (`^20.19.0 || >=22.12.0`).
 
-### Optional OpenRouter backend
+### Backend
 
-Add `OPENROUTER_API_KEY` to a local `.env` in the project root or in `backend/`.
-You can also use `backend/backend.env`. Keep the key out of `frontend/.env`.
-With an OpenRouter key configured, the backend defaults to
-`particle-ai/particle-1:free`. Set `OPENROUTER_MODEL` to choose a different
-OpenRouter model, or `LLM_PROVIDER=gemini` to use Gemini explicitly. Restart the
-backend after changing the configuration. The free endpoint is subject to
-OpenRouter's request limits.
+Install the backend dependencies from the project root.
 
-OpenRouter can fall back to `baidu/ernie-5.5-flash-preview:free` when the primary
-model is unavailable. Set `OPENROUTER_FALLBACK_MODEL` to change the backup, or set
-it to an empty value to disable model fallback.
-
-### Optional NVIDIA Direct backend
-
-Generate an API key from the
-[NVIDIA Nemotron 3 Ultra build page](https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b/build).
-Set `LLM_PROVIDER=nvidia` and `NVIDIA_API_KEY` in `backend/backend.env`, then
-restart the backend. This sends model requests directly to NVIDIA's hosted API
-and uses Nemotron 3 Ultra by default.
-
-### 1. Backend
-
-```bash
+```powershell
 cd backend
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-Copy `backend/backend.env.example` if you ever need a fresh template — a real
-`backend/backend.env` already exists; open it and fill in your keys:
+For a new setup, copy [`backend.env.example`](backend/backend.env.example) to `backend/backend.env`. Choose a model provider and add its key to that file.
 
-| Key | Where to get it |
-|---|---|
-| `GEMINI_API_KEY` | https://aistudio.google.com/apikey |
-| `GEOAPIFY_API_KEY` | https://myprojects.geoapify.com |
-| `TOMTOM_API_KEY` | https://developer.tomtom.com |
-| `OPENWEATHER_API_KEY` | https://home.openweathermap.org/api_keys |
-| `DUFFEL_API_KEY` | https://app.duffel.com/join → Developers → Access tokens (instant, free unlimited test mode — covers both flights and hotels) |
+| `LLM_PROVIDER` | API key | Default model |
+| --- | --- | --- |
+| `gemini` | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
+| `openrouter` | `OPENROUTER_API_KEY` | `particle-ai/particle-1:free` |
+| `nvidia` | `NVIDIA_API_KEY` | `nvidia/nemotron-3-ultra-550b-a55b` |
 
-Currency conversion (Frankfurter) and events/visa lookups (DuckDuckGo search)
-need no key.
+If `LLM_PROVIDER` is unset, the backend selects OpenRouter when its key is present and Gemini otherwise. OpenRouter defaults to `baidu/ernie-5.5-flash-preview:free` as a fallback. The environment template lists model overrides.
 
-Run the API (this reads `HOST`/`PORT` from `backend.env`, so it's always in sync with the frontend's `VITE_API_BASE`):
+Add the travel keys for the lookups you want to use.
 
-```bash
-cd backend
+| Lookup | Provider | API key |
+| --- | --- | --- |
+| Places and geocoding | Geoapify | `GEOAPIFY_API_KEY` |
+| Routes | TomTom | `TOMTOM_API_KEY` |
+| Weather | OpenWeather | `OPENWEATHER_API_KEY` |
+| Flights | Duffel | `DUFFEL_API_KEY` |
+| Hotels | LiteAPI | `LITEAPI_KEY` |
+
+Frankfurter exchange rates and DuckDuckGo search work without API keys. Sandbox flight and hotel results are for testing.
+
+Start the backend from `backend/`.
+
+```powershell
 python main.py
 ```
 
-### 2. Frontend
+The default API port is `8000`. Check [`/api/health`](http://localhost:8000/api/health) to confirm the service is running.
 
-```bash
+### Frontend
+
+Open a second terminal at the project root.
+
+```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Open http://localhost:5173. It talks to the backend at whatever `VITE_API_BASE` in `frontend/.env` says (currently `http://localhost:8002`)
-(configurable via `frontend/.env` → `VITE_API_BASE`).
+Open [Wayfarer](http://localhost:5173). If you changed the backend `PORT`, set `VITE_API_BASE` in `frontend/.env` to match, for example `VITE_API_BASE=http://127.0.0.1:8002`. Restart the relevant server after editing an environment file.
 
-## How it's put together
+## How trip planning works
 
-- **Agent loop**: `backend/agent/orchestrator.py` runs a tool-calling loop using
-  Gemini, OpenRouter, or NVIDIA Direct. Each tool call is streamed to the frontend
-  over Server-Sent Events (`POST /api/chat/stream`) as `tool_start` / `tool_end`
-  events with a friendly label ("Finding the best flights for you…"), so the UI
-  can show live progress instead of a blank spinner.
-- **Tools**: `backend/tools/*.py`, one module per provider, matching the
-  provider grouping in the original design. They're plain async Python
-  functions today (not standalone MCP servers) — grouped and typed so they can
-  be wrapped in real MCP servers later with minimal change, without paying for
-  that complexity up front.
-- **Deterministic planning**: budget math, itinerary optimization, and
-  validation (`tools/budget.py`, `tools/optimizer.py`, `tools/validator.py`)
-  are plain code, not LLM calls — the agent calls them as tools and reasons
-  over their structured output.
-- **Storage**: `backend/database.py` is a thin SQLite layer — sessions
-  (trips), their chat history, and the latest itinerary/budget snapshot per
-  session.
+- The [agent loop](backend/agent/orchestrator.py) runs Python tools requested by the model and streams tool progress and itinerary updates to React.
+- Travel tools fetch options and convert flight prices to the requested currency when an exchange rate is available.
+- The planner checks coverage before saving an itinerary. Unplanned dates go back for repair, while requested rest days are allowed.
+- SQLite stores trips, messages, itineraries, and budgets in `backend/travel_agent.db` by default. Wayfarer is designed for single-user local use.
