@@ -1,30 +1,30 @@
 import { useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkTravelText from "../remarkTravelText";
 import ActivityFeed from "./ActivityFeed";
 import Composer from "./Composer";
 import { PlaneIcon } from "./icons";
 import "./ChatPanel.css";
+
+const markdownPlugins = [remarkGfm, remarkTravelText];
+const markdownComponents = {
+  table: ({ node: _node, ...props }) => (
+    <div className="markdown-table"><table {...props} /></div>
+  ),
+};
 
 function Bubble({ role, content, activities }) {
   const isUser = role === "user";
   return (
     <div className={`bubble-row ${isUser ? "user" : "assistant"}`}>
       <div className="bubble">
-        {!isUser && activities && activities.length > 0 && (
-          <div className="bubble-trail">
-            {activities.map((a, i) => (
-              <span key={i} className="trail-chip">
-                {a}
-              </span>
-            ))}
-          </div>
-        )}
+        {!isUser && <ActivityFeed items={activities} />}
         {isUser ? (
           <p className="bubble-text">{content}</p>
         ) : (
           <div className="bubble-text markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={markdownPlugins} components={markdownComponents}>{content}</ReactMarkdown>
           </div>
         )}
       </div>
@@ -62,10 +62,10 @@ export default function ChatPanel({ messages, pending, onSend, disabled, pending
         {pending && (
           <div className="bubble-row assistant">
             <div className="bubble pending">
-              {pending.activities.length > 0 && <ActivityFeed items={pending.activities} />}
+              <ActivityFeed items={pending.activities} live={!pending.text} />
               {pending.text && (
-                <div className="bubble-text markdown" style={{ marginTop: pending.activities.length ? 10 : 0 }}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{pending.text}</ReactMarkdown>
+                <div className="bubble-text markdown">
+                  <ReactMarkdown remarkPlugins={markdownPlugins} components={markdownComponents}>{pending.text}</ReactMarkdown>
                 </div>
               )}
             </div>

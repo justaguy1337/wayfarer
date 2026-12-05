@@ -6,6 +6,7 @@ def calculate_budget(
     activities: float = 0,
     miscellaneous: float = 0,
     total_budget: float | None = None,
+    currency: str | None = None,
 ) -> dict:
     """All amounts are expected in the same currency (convert with convert_currency first)."""
     breakdown = {
@@ -19,6 +20,8 @@ def calculate_budget(
     total_spend = round(sum(breakdown.values()), 2)
 
     result = {"breakdown": breakdown, "total_spend": total_spend}
+    if currency:
+        result["currency"] = currency.strip().upper()
 
     if total_budget is not None:
         difference = round(total_budget - total_spend, 2)

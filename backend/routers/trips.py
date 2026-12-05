@@ -2,6 +2,8 @@ from fastapi import APIRouter, HTTPException
 
 import database
 from models import CreateSessionRequest, RenameSessionRequest
+from tools.currency import preferred_currency
+from tools.flights import convert_flight_prices
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
@@ -18,13 +20,23 @@ def create_session(req: CreateSessionRequest):
 
 
 @router.get("/{session_id}")
-def get_session(session_id: str):
+async def get_session(session_id: str):
     session = database.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
     session["messages"] = [
         m for m in database.get_messages(session_id) if m["role"] in ("user", "assistant") and m["content"]
     ]
+    currency = preferred_currency(session["messages"]) or (session["budget"] or {}).get("currency")
+    itinerary = session["itinerary"] or {}
+    chosen = itinerary.get("flight")
+    options = session["flight_options"]
+    if currency and (chosen or options):
+        converted = await convert_flight_prices([*([chosen] if chosen else []), *(options or [])], currency)
+        if chosen:
+            itinerary["flight"] = converted.pop(0)
+        if options:
+            session["flight_options"] = converted
     return session
 
 

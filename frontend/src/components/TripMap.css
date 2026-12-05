@@ -1,5 +1,6 @@
 .map-wrap {
   height: 260px;
+  flex-shrink: 0;
   border-radius: var(--radius-m);
   overflow: hidden;
   border: 1px solid var(--line-soft);

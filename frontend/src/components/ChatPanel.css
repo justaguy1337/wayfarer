@@ -59,6 +59,7 @@
 
 .bubble {
   max-width: 72ch;
+  min-width: 0;
   padding: 13px 16px;
   border-radius: var(--radius-m);
   line-height: 1.6;
@@ -92,6 +93,10 @@
 .bubble-text.markdown p {
   margin: 0 0 10px;
 }
+.bubble-text.markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .bubble-text.markdown p:last-child {
   margin-bottom: 0;
 }
@@ -119,11 +124,39 @@
   margin: 6px 0 10px;
   font-size: 13px;
 }
+.markdown-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
 .bubble-text.markdown th,
 .bubble-text.markdown td {
   border: 1px solid var(--line);
   padding: 5px 9px;
   text-align: left;
+  vertical-align: top;
+}
+
+.bubble:has(.trip-summary-table) {
+  width: min(84ch, 100%);
+  max-width: min(84ch, 100%);
+}
+
+.bubble-text.markdown .trip-summary-table {
+  width: 100%;
+}
+
+.bubble-text.markdown .trip-summary-table :is(th, td) {
+  padding: 10px 14px;
+}
+
+.bubble-text.markdown .trip-summary-table :is(th, td):first-child {
+  width: 26%;
+  min-width: clamp(6rem, 14vw, 8rem);
+}
+
+.bubble-text.markdown .flight-details-cell {
+  font-size: 14px;
+  line-height: 1.85;
 }
 
 .confirm-banner {
@@ -171,21 +204,4 @@
 
 .confirm-banner-no:hover {
   background: var(--surface-hover);
-}
-
-.bubble-trail {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
-}
-
-.trail-chip {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--teal);
-  background: rgba(79, 189, 176, 0.1);
-  border: 1px solid rgba(79, 189, 176, 0.25);
-  border-radius: 20px;
-  padding: 3px 9px;
 }

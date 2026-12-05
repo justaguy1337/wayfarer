@@ -95,7 +95,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "search_flights",
-            "description": "Search flight offers between two airports.",
+            "description": "Search flight offers between two airports. Prices are converted to the requested currency when rates are available.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -104,6 +104,7 @@ TOOLS = [
                     "departure_date": {"type": "string", "description": "YYYY-MM-DD"},
                     "return_date": {"type": "string", "description": "YYYY-MM-DD, omit for one-way"},
                     "passengers": {"type": "integer", "default": 1},
+                    "currency": {"type": "string", "description": "Currency requested by the user, as a three-letter code, e.g. INR."},
                 },
                 "required": ["origin", "destination", "departure_date"],
             },
@@ -191,6 +192,7 @@ TOOLS = [
                     "activities": {"type": "number", "default": 0},
                     "miscellaneous": {"type": "number", "default": 0},
                     "total_budget": {"type": "number", "description": "The user's stated total budget, in the same currency."},
+                    "currency": {"type": "string", "description": "Three-letter code of the currency used for every amount."},
                 },
                 "required": [],
             },
@@ -226,6 +228,11 @@ TOOLS = [
                     "pace": {"type": "string", "enum": ["relaxed", "moderate", "packed"], "default": "moderate"},
                     "daily_start_time": {"type": "string", "default": "09:00"},
                     "daily_end_time": {"type": "string", "default": "21:00"},
+                    "rest_days": {
+                        "type": "array",
+                        "description": "One-based day numbers the user explicitly wants to leave free.",
+                        "items": {"type": "integer"},
+                    },
                     "weather_by_date": {
                         "type": "object",
                         "description": "Map of YYYY-MM-DD -> weather object returned by get_weather, for dates you've checked.",
@@ -308,20 +315,20 @@ def to_gemini_tool():
 
 # Friendly, human-readable progress labels streamed to the frontend while a tool is running.
 TOOL_PROGRESS_LABELS = {
-    "search_places": "Discovering places to visit in {location}…",
-    "get_place_details": "Checking details for a shortlisted place…",
-    "search_nearby": "Looking for places nearby…",
-    "calculate_route": "Calculating travel time between stops…",
-    "calculate_route_matrix": "Mapping travel times between all your stops…",
+    "search_places": "Finding places in {location}…",
+    "get_place_details": "Checking place details…",
+    "search_nearby": "Finding nearby places…",
+    "calculate_route": "Checking travel time…",
+    "calculate_route_matrix": "Comparing travel times…",
     "get_weather": "Checking the weather forecast…",
-    "search_flights": "Finding the best flights for you…",
-    "search_hotels": "Searching for the right hotels for you…",
-    "search_events": "Looking for events happening during your trip…",
-    "get_travel_requirements": "Checking visa & entry requirements…",
+    "search_flights": "Searching flights…",
+    "search_hotels": "Searching hotels…",
+    "search_events": "Finding events…",
+    "get_travel_requirements": "Checking entry requirements…",
     "convert_currency": "Converting currency…",
-    "calculate_budget": "Crunching the budget numbers…",
-    "optimize_itinerary": "Building your day-by-day itinerary…",
-    "validate_itinerary": "Double-checking your itinerary for conflicts…",
+    "calculate_budget": "Calculating the budget…",
+    "optimize_itinerary": "Building the itinerary…",
+    "validate_itinerary": "Checking the itinerary…",
     "modify_itinerary": "Updating your itinerary…",
 }
 

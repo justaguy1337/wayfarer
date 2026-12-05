@@ -6,9 +6,6 @@ import TripDashboard from "./components/TripDashboard";
 import { api, streamChat } from "./api";
 import "./App.css";
 
-let keyCounter = 0;
-const nextKey = () => `activity-${++keyCounter}`;
-
 export default function App() {
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
@@ -25,11 +22,6 @@ export default function App() {
   const [showDashboard, setShowDashboard] = useState(false);
   const revealTimer = useRef(null);
   const didInit = useRef(false);
-  const pendingRef = useRef(null);
-
-  useEffect(() => {
-    pendingRef.current = pending;
-  }, [pending]);
 
   useEffect(() => {
     if (didInit.current) return;
@@ -102,19 +94,7 @@ export default function App() {
     }
   }
 
-  function markLastRunningDone() {
-    setPending((p) => {
-      if (!p) return p;
-      const idx = [...p.activities].reverse().findIndex((a) => a.status === "running");
-      if (idx === -1) return p;
-      const realIdx = p.activities.length - 1 - idx;
-      const activities = p.activities.slice();
-      activities[realIdx] = { ...activities[realIdx], status: "done" };
-      return { ...p, activities };
-    });
-  }
-
-  function revealText(fullText, activityLabels) {
+  function revealText(fullText, activities, sessionId) {
     clearInterval(revealTimer.current);
     let i = 0;
     const step = Math.max(2, Math.ceil(fullText.length / 60));
@@ -124,13 +104,13 @@ export default function App() {
       setPending((p) => (p ? { ...p, text: slice } : p));
       if (i >= fullText.length) {
         clearInterval(revealTimer.current);
-        setMessages((m) => [...m, { role: "assistant", content: fullText, activities: activityLabels }]);
+        setMessages((m) => [...m, { role: "assistant", content: fullText, activities }]);
         setPending(null);
         setIsStreaming(false);
         setSessions((s) => {
-          const updated = s.find((x) => x.id === activeId);
+          const updated = s.find((x) => x.id === sessionId);
           if (!updated) return s;
-          const rest = s.filter((x) => x.id !== activeId);
+          const rest = s.filter((x) => x.id !== sessionId);
           return [{ ...updated, updated_at: Date.now() / 1000 }, ...rest];
         });
       }
@@ -138,7 +118,8 @@ export default function App() {
   }
 
   async function sendToAgent(sessionId, text, force) {
-    setPending({ activities: [], text: "" });
+    let activities = [];
+    setPending({ activities, text: "" });
     setIsStreaming(true);
 
     try {
@@ -147,9 +128,21 @@ export default function App() {
         text,
         (event) => {
           if (event.type === "tool_start") {
-            setPending((p) => (p ? { ...p, activities: [...p.activities, { key: nextKey(), label: event.label, status: "running" }] } : p));
+            activities = [...activities, { tool: event.tool, label: event.label, status: "running" }];
+            const snapshot = activities;
+            setPending((p) => p && { ...p, activities: snapshot });
           } else if (event.type === "tool_end") {
-            markLastRunningDone();
+            const index = activities.findLastIndex((a) => a.tool === event.tool && a.status === "running");
+            if (index !== -1) {
+              const status = event.result?.error ? "failed" : "done";
+              activities = activities.map((a, i) => i === index ? { ...a, status } : a);
+              const snapshot = activities;
+              setPending((p) => p && { ...p, activities: snapshot });
+            }
+          } else if (event.type === "session_title") {
+            setSessions((current) => current.map((session) =>
+              session.id === sessionId && session.title === "New trip" ? { ...session, title: event.title } : session
+            ));
           } else if (event.type === "itinerary_update") {
             setItinerary(event.itinerary);
           } else if (event.type === "budget_update") {
@@ -163,9 +156,7 @@ export default function App() {
             setIsStreaming(false);
             setPendingConfirm({ message: text, currentDestination: event.current_destination });
           } else if (event.type === "token") {
-            const p = pendingRef.current;
-            const labels = p ? p.activities.filter((a) => a.status === "done").map((a) => a.label) : [];
-            revealText(event.content, labels);
+            revealText(event.content, activities, sessionId);
           } else if (event.type === "error") {
             setError(event.message);
             setPending(null);

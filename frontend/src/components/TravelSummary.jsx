@@ -1,9 +1,15 @@
 import { PlaneIcon } from "./icons";
+import { flightPriceLabel } from "../formatMoney";
 import "./TravelSummary.css";
 
 const KNOWN_FLIGHT_KEYS = new Set([
   "price",
   "currency",
+  "total_amount",
+  "original_price",
+  "original_currency",
+  "conversion_unavailable",
+  "itineraries",
   "carrier",
   "airline",
   "flight_number",
@@ -46,10 +52,12 @@ function ExtraFields({ data, known }) {
 function FlightCard({ flight }) {
   if (!flight) return null;
   const price = flight.price ?? flight.total_amount;
-  const currency = flight.currency ?? "";
-  const route = [flight.origin, flight.destination].filter(Boolean).join(" → ");
+  const outbound = flight.itineraries?.[0];
+  const firstSegment = outbound?.segments?.[0];
+  const lastSegment = outbound?.segments?.at(-1);
+  const route = [flight.origin ?? firstSegment?.from, flight.destination ?? lastSegment?.to].filter(Boolean).join(" → ");
   const times = [flight.departure_time ?? flight.departure, flight.arrival_time ?? flight.arrival].filter(Boolean).join(" → ");
-  const carrier = flight.carrier ?? flight.airline;
+  const carrier = flight.carrier ?? flight.airline ?? firstSegment?.carrier;
 
   return (
     <div className="travel-card">
@@ -60,8 +68,8 @@ function FlightCard({ flight }) {
         <div className="travel-card-head">
           <span className="travel-card-title">Flight</span>
           {price != null && (
-            <span className="travel-card-price">
-              {currency} {price}
+            <span className="travel-card-price" title={flight.conversion_unavailable ? "Exchange rate unavailable. Showing the quoted currency." : undefined}>
+              {flightPriceLabel(flight)}
             </span>
           )}
         </div>

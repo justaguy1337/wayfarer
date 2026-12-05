@@ -26,5 +26,6 @@ def modify_itinerary(
     if add_activity:
         day.setdefault("activities", []).append(add_activity)
         day["activities"].sort(key=lambda a: a.get("start_time", "00:00"))
+        day.pop("rest_day", None)
 
     return {"itinerary": itinerary, "removed": removed, "added": add_activity}

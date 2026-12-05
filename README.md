@@ -1,7 +1,7 @@
 # Wayfarer — AI Travel Planner
 
-An agentic AI travel planner: a FastAPI backend running a Gemini-powered LLM agent
-(`gemini-3.5-flash-lite`, 1M-token context) with 15 tool-calling functions (places,
+An agentic AI travel planner with a FastAPI backend that supports Gemini and
+OpenRouter and NVIDIA Direct, with 15 tool-calling functions (places,
 routing, weather, flights, hotels, events, travel requirements, currency, budget,
 itinerary optimization/validation/modification), and a React + Vite frontend that
 shows the agent's research happening live and renders the resulting itinerary,
@@ -11,6 +11,28 @@ Single-user, no auth, no separate database server — everything is stored in a
 local SQLite file (`backend/travel_agent.db`).
 
 ## Setup
+
+### Optional OpenRouter backend
+
+Add `OPENROUTER_API_KEY` to a local `.env` in the project root or in `backend/`.
+You can also use `backend/backend.env`. Keep the key out of `frontend/.env`.
+With an OpenRouter key configured, the backend defaults to
+`particle-ai/particle-1:free`. Set `OPENROUTER_MODEL` to choose a different
+OpenRouter model, or `LLM_PROVIDER=gemini` to use Gemini explicitly. Restart the
+backend after changing the configuration. The free endpoint is subject to
+OpenRouter's request limits.
+
+OpenRouter can fall back to `baidu/ernie-5.5-flash-preview:free` when the primary
+model is unavailable. Set `OPENROUTER_FALLBACK_MODEL` to change the backup, or set
+it to an empty value to disable model fallback.
+
+### Optional NVIDIA Direct backend
+
+Generate an API key from the
+[NVIDIA Nemotron 3 Ultra build page](https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b/build).
+Set `LLM_PROVIDER=nvidia` and `NVIDIA_API_KEY` in `backend/backend.env`, then
+restart the backend. This sends model requests directly to NVIDIA's hosted API
+and uses Nemotron 3 Ultra by default.
 
 ### 1. Backend
 
@@ -53,8 +75,8 @@ Open http://localhost:5173. It talks to the backend at whatever `VITE_API_BASE` 
 
 ## How it's put together
 
-- **Agent loop**: `backend/agent/orchestrator.py` runs a tool-calling loop against
-  the Gemini API (`google-genai` SDK). Each tool call is streamed to the frontend
+- **Agent loop**: `backend/agent/orchestrator.py` runs a tool-calling loop using
+  Gemini, OpenRouter, or NVIDIA Direct. Each tool call is streamed to the frontend
   over Server-Sent Events (`POST /api/chat/stream`) as `tool_start` / `tool_end`
   events with a friendly label ("Finding the best flights for you…"), so the UI
   can show live progress instead of a blank spinner.

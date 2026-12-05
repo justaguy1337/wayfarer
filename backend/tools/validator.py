@@ -7,8 +7,47 @@ def _parse(t: str) -> datetime.datetime:
     return datetime.datetime.strptime(t, "%H:%M")
 
 
-def validate_itinerary(itinerary: dict, budget: dict | None = None) -> dict:
+def coverage_issues(itinerary: dict) -> list[dict]:
+    days = itinerary.get("days") or []
+    if not isinstance(days, list) or not days:
+        return [{"type": "MISSING_DAYS", "day": None, "message": "The itinerary has no scheduled days."}]
+    if any(not isinstance(day, dict) for day in days):
+        return [{"type": "INVALID_DAYS", "day": None, "message": "Each itinerary day needs a date and its activities."}]
+
     issues = []
+    try:
+        start = datetime.date.fromisoformat(itinerary["start_date"])
+        end = datetime.date.fromisoformat(itinerary["end_date"])
+    except (KeyError, TypeError, ValueError):
+        return [{"type": "INVALID_DATES", "day": None, "message": "Include valid start and end dates for the trip."}]
+    if end < start:
+        return [{"type": "INVALID_DATES", "day": None, "message": "The trip ends before it starts."}]
+
+    scheduled = {day.get("day_number"): day.get("date") for day in days}
+    for offset in range((end - start).days + 1):
+        date = (start + datetime.timedelta(days=offset)).isoformat()
+        if scheduled.get(offset + 1) != date:
+            issues.append({
+                "type": "MISSING_DAY",
+                "day": offset + 1,
+                "message": f"Include Day {offset + 1} for {date}.",
+            })
+
+    for day in days:
+        if not day.get("activities") and day.get("rest_day") is not True:
+            day_num = day.get("day_number")
+            issues.append({
+                "type": "EMPTY_DAY",
+                "day": day_num,
+                "message": f"Day {day_num} has no activities. Add at least one researched activity.",
+            })
+    return issues
+
+
+def validate_itinerary(itinerary: dict, budget: dict | None = None) -> dict:
+    issues = coverage_issues(itinerary)
+    if any(issue["type"] == "INVALID_DAYS" for issue in issues):
+        return {"valid": False, "issues": issues}
     pace = itinerary.get("pace", "moderate")
     max_activities = PACE_TARGETS.get(pace, PACE_TARGETS["moderate"])
 

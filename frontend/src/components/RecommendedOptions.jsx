@@ -1,15 +1,10 @@
 import "./RecommendedOptions.css";
-
-function fmt(n) {
-  if (n == null) return "";
-  const num = typeof n === "string" ? parseFloat(n) : n;
-  if (Number.isNaN(num)) return n;
-  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(num);
-}
+import { flightPriceLabel } from "../formatMoney";
 
 function FlightRow({ flight }) {
-  const first = flight.itineraries?.[0]?.segments?.[0];
-  const route = first ? `${first.from} → ${first.to}` : null;
+  const segments = flight.itineraries?.[0]?.segments;
+  const first = segments?.[0];
+  const route = first ? `${first.from} → ${segments.at(-1).to}` : null;
   const stops = flight.itineraries?.[0]?.stops;
   return (
     <a className="rec-row" href={flight.redirect_url} target="_blank" rel="noopener noreferrer">
@@ -20,8 +15,8 @@ function FlightRow({ flight }) {
           {stops != null && ` · ${stops === 0 ? "Nonstop" : `${stops} stop${stops > 1 ? "s" : ""}`}`}
         </span>
       </div>
-      <span className="rec-row-price">
-        {flight.currency} {fmt(flight.price)}
+      <span className="rec-row-price" title={flight.conversion_unavailable ? "Exchange rate unavailable. Showing the quoted currency." : undefined}>
+        {flightPriceLabel(flight)}
       </span>
     </a>
   );

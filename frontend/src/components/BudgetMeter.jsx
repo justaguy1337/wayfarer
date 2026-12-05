@@ -1,4 +1,5 @@
 import "./BudgetMeter.css";
+import { formatMoney } from "../formatMoney";
 
 const CATEGORY_LABELS = {
   flights: "Flights",
@@ -18,12 +19,9 @@ const CATEGORY_COLORS = {
   miscellaneous: "#5c6480",
 };
 
-function fmt(n) {
-  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(n);
-}
-
 export default function BudgetMeter({ budget }) {
   const { breakdown, total_spend, total_budget, over_budget, percent_used } = budget;
+  const fmt = (amount) => formatMoney(amount, budget.currency || "INR");
   const entries = Object.entries(breakdown).filter(([, v]) => v > 0);
   const max = total_budget || total_spend || 1;
 
@@ -32,8 +30,8 @@ export default function BudgetMeter({ budget }) {
       <div className="budget-header">
         <span className="budget-title">Budget</span>
         <span className={`budget-total ${over_budget ? "over" : ""}`}>
-          ₹{fmt(total_spend)}
-          {total_budget ? ` / ₹${fmt(total_budget)}` : ""}
+          {fmt(total_spend)}
+          {total_budget ? ` / ${fmt(total_budget)}` : ""}
         </span>
       </div>
 
@@ -43,13 +41,13 @@ export default function BudgetMeter({ budget }) {
             key={key}
             className="budget-bar-segment"
             style={{ width: `${Math.min((value / max) * 100, 100)}%`, background: CATEGORY_COLORS[key] }}
-            title={`${CATEGORY_LABELS[key]}: ₹${fmt(value)}`}
+            title={`${CATEGORY_LABELS[key]}: ${fmt(value)}`}
           />
         ))}
       </div>
 
       {over_budget && (
-        <p className="budget-warning">Over budget by ₹{fmt(Math.abs(budget.difference))} — worth trimming something.</p>
+        <p className="budget-warning">Over budget by {fmt(Math.abs(budget.difference))} — worth trimming something.</p>
       )}
       {!over_budget && percent_used != null && <p className="budget-note">{percent_used}% of budget used</p>}
 
@@ -58,7 +56,7 @@ export default function BudgetMeter({ budget }) {
           <div className="legend-item" key={key}>
             <span className="legend-dot" style={{ background: CATEGORY_COLORS[key] }} />
             <span className="legend-label">{CATEGORY_LABELS[key]}</span>
-            <span className="legend-value">₹{fmt(value)}</span>
+            <span className="legend-value">{fmt(value)}</span>
           </div>
         ))}
       </div>

@@ -6,6 +6,8 @@ from contextlib import contextmanager
 
 from config import settings
 
+DEFAULT_TRIP_TITLE = "New trip"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
@@ -97,12 +99,14 @@ def delete_session(session_id: str):
         conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
 
 
-def rename_session(session_id: str, title: str):
+def rename_session(session_id: str, title: str, *, only_if_default: bool = False) -> bool:
+    query = "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?"
+    params = (title, time.time(), session_id)
+    if only_if_default:
+        query += " AND title = ?"
+        params += (DEFAULT_TRIP_TITLE,)
     with get_db() as conn:
-        conn.execute(
-            "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
-            (title, time.time(), session_id),
-        )
+        return conn.execute(query, params).rowcount > 0
 
 
 def save_itinerary(session_id: str, itinerary: dict):

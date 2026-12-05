@@ -1,5 +1,37 @@
+from tools.currency import convert_currency
 from tools.duffel_client import duffel_post
 from tools.redirect_links import google_flights_url
+
+
+async def convert_flight_prices(flights: list[dict], currency: str | None) -> list[dict]:
+    if not currency:
+        return flights
+    currency = currency.strip().upper()
+    rates = {}
+    converted = []
+    for flight in flights:
+        current_currency = (flight.get("currency") or "").upper()
+        if current_currency == currency:
+            converted.append(flight)
+            continue
+        source = flight.get("original_currency") or current_currency
+        amount = flight.get("original_price", flight.get("price", flight.get("total_amount")))
+        try:
+            price = float(amount)
+        except (TypeError, ValueError):
+            converted.append({**flight, "conversion_unavailable": True})
+            continue
+        if source not in rates:
+            rates[source] = (await convert_currency(1, source, currency)).get("rate")
+        rate = rates[source]
+        if rate is None:
+            converted.append({**flight, "conversion_unavailable": True})
+            continue
+        converted.append({
+            **flight, "price": round(price * rate, 2), "currency": currency,
+            "original_price": amount, "original_currency": source, "conversion_unavailable": False,
+        })
+    return converted
 
 
 async def search_flights(
@@ -8,6 +40,7 @@ async def search_flights(
     departure_date: str,
     return_date: str | None = None,
     passengers: int = 1,
+    currency: str | None = None,
 ) -> dict:
     slices = [{"origin": origin, "destination": destination, "departure_date": departure_date}]
     if return_date:
@@ -56,7 +89,7 @@ async def search_flights(
         "destination": destination,
         "departure_date": departure_date,
         "return_date": return_date,
-        "offers": offers,
+        "offers": await convert_flight_prices(offers, currency),
     }
     if not payload.get("live_mode", True):
         result["note"] = "Duffel test-mode data — sandbox pricing on Duffel Airways, not real bookable fares."

@@ -28,7 +28,9 @@ export default function DayCard({ day }) {
       </div>
       <div className="day-perforation" />
       <div className="day-activities">
-        {day.activities.length === 0 && <p className="day-empty">Nothing scheduled yet.</p>}
+        {day.activities.length === 0 && (
+          <p className="day-empty">{day.rest_day ? "Rest day" : "Nothing scheduled yet."}</p>
+        )}
         {day.activities.map((a, i) => (
           <div className="activity" key={a.place_id || i}>
             <span className="activity-time">{a.start_time}</span>

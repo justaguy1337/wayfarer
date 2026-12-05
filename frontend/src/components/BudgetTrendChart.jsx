@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { formatMoney } from "../formatMoney";
 import "./BudgetTrendChart.css";
 
 const WIDTH = 320;
@@ -7,10 +8,6 @@ const PAD_LEFT = 40;
 const PAD_RIGHT = 14;
 const PAD_TOP = 14;
 const PAD_BOTTOM = 22;
-
-function fmt(n) {
-  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(n);
-}
 
 function niceMax(value) {
   if (value <= 0) return 1000;
@@ -21,9 +18,10 @@ function niceMax(value) {
 }
 
 export default function BudgetTrendChart({ budget, numDays, onExpand, expandable = true }) {
+  const fmt = (amount) => formatMoney(amount, budget.currency || "INR");
   const [hoverIdx, setHoverIdx] = useState(null);
 
-  const { points, labels, maxY, budgetLine } = useMemo(() => {
+  const { points, labels, budgetLine } = useMemo(() => {
     const b = budget.breakdown || {};
     const days = Math.max(numDays || 1, 1);
     const upfront = (b.flights || 0) + (b.hotels || 0);
@@ -48,7 +46,7 @@ export default function BudgetTrendChart({ budget, numDays, onExpand, expandable
 
     const budgetLine = ceiling ? PAD_TOP + innerH - (ceiling / maxY) * innerH : null;
 
-    return { points, labels, maxY, budgetLine };
+    return { points, labels, budgetLine };
   }, [budget, numDays]);
 
   if (points.length < 2) return null;
@@ -88,7 +86,7 @@ export default function BudgetTrendChart({ budget, numDays, onExpand, expandable
           <>
             <line x1={PAD_LEFT} x2={WIDTH - PAD_RIGHT} y1={budgetLine} y2={budgetLine} className="budget-trend-ceiling" />
             <text x={WIDTH - PAD_RIGHT} y={budgetLine - 4} className="budget-trend-ceiling-label" textAnchor="end">
-              Budget ₹{fmt(budget.total_budget)}
+              Budget {fmt(budget.total_budget)}
             </text>
           </>
         )}
@@ -117,7 +115,7 @@ export default function BudgetTrendChart({ budget, numDays, onExpand, expandable
       </div>
       {hover && (
         <div className="budget-trend-tooltip">
-          {labels[hoverIdx]}: <strong>₹{fmt(Math.round(hover.value))}</strong>
+          {labels[hoverIdx]}: <strong>{fmt(Math.round(hover.value))}</strong>
         </div>
       )}
     </div>

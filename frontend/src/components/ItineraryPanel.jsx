@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { CompassIcon } from "./icons";
 import DayCard from "./DayCard";
 import BudgetMeter from "./BudgetMeter";
@@ -8,6 +9,12 @@ import RecommendedOptions from "./RecommendedOptions";
 import "./ItineraryPanel.css";
 
 export default function ItineraryPanel({ itinerary, budget, flightOptions, hotelOptions, onOpenDashboard }) {
+  const scrollRef = useRef(null);
+
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [itinerary]);
+
   if (!itinerary) {
     return (
       <aside className="itinerary-panel empty">
@@ -31,7 +38,7 @@ export default function ItineraryPanel({ itinerary, budget, flightOptions, hotel
         </button>
       </div>
 
-      <div className="itinerary-scroll">
+      <div className="itinerary-scroll" ref={scrollRef}>
         <TripMap days={itinerary.days} />
         <TravelSummary flight={itinerary.flight} hotel={itinerary.hotel} />
         {budget && <BudgetTrendChart budget={budget} numDays={itinerary.days.length} onExpand={onOpenDashboard} />}
