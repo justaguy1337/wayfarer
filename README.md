@@ -8,14 +8,14 @@ Use Python 3.11 and a Node.js version supported by Vite (`^20.19.0 || >=22.12.0`
 
 ### Backend
 
-Install the backend dependencies from the project root.
+From the project root, install the backend dependencies:
 
 ```powershell
 cd backend
 python -m pip install -r requirements.txt
 ```
 
-For a new setup, copy [`backend.env.example`](backend/backend.env.example) to `backend/backend.env`. Choose a model provider and add its key to that file.
+For a new setup, copy [`backend/backend.env.example`](backend/backend.env.example) to `backend/backend.env`. Choose a model provider and add its key to that file (`backend/backend.env` overrides any `.env` file in the project root or `backend/`).
 
 | `LLM_PROVIDER` | API key | Default model |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ For a new setup, copy [`backend.env.example`](backend/backend.env.example) to `b
 | `openrouter` | `OPENROUTER_API_KEY` | `particle-ai/particle-1:free` |
 | `nvidia` | `NVIDIA_API_KEY` | `nvidia/nemotron-3-ultra-550b-a55b` |
 
-If `LLM_PROVIDER` is unset, the backend selects OpenRouter when its key is present and Gemini otherwise. OpenRouter defaults to `baidu/ernie-5.5-flash-preview:free` as a fallback. The environment template lists model overrides.
+If `LLM_PROVIDER` is unset, the backend selects OpenRouter when its key is present and Gemini otherwise. OpenRouter defaults to `baidu/ernie-5.5-flash-preview:free` as a fallback (set `OPENROUTER_FALLBACK_MODEL=` to disable fallback). The environment template lists model overrides.
 
 Add the travel keys for the lookups you want to use.
 
@@ -59,7 +59,10 @@ Open [Wayfarer](http://localhost:5173). If you changed the backend `PORT`, set `
 
 ## How trip planning works
 
-- The [agent loop](backend/agent/orchestrator.py) runs Python tools requested by the model and streams tool progress and itinerary updates to React.
-- Travel tools fetch options and convert flight prices to the requested currency when an exchange rate is available.
-- The planner checks coverage before saving an itinerary. Unplanned dates go back for repair, while requested rest days are allowed.
+- The [agent loop](backend/agent/orchestrator.py) supports Gemini, OpenRouter, and NVIDIA Direct (via [chat completions](backend/agent/chat_completions.py)), runs Python tools requested by the model, and streams grouped research progress and itinerary updates to React.
+- New `"New trip"` sessions are automatically titled from the user's destination prompt, and follow-up messages for a different destination prompt you to start a new trip or continue in the current one.
+- Travel tools fetch places, routes, weather, events, visa leads, flights, and hotels, and convert flight prices to the requested currency when an exchange rate is available.
+- The planner checks coverage before saving an itinerary. Unplanned dates trigger a repair pass (or are rejected without saving if still incomplete), while requested rest days are allowed.
 - SQLite stores trips, messages, itineraries, and budgets in `backend/travel_agent.db` by default. Wayfarer is designed for single-user local use.
+
+For architecture details, tool internals, SSE events, and design notes, see [`detailed_readme.md`](detailed_readme.md).

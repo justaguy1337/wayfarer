@@ -9,10 +9,10 @@ each piece of behavior — for whoever picks this codebase up next, including fu
 ## 1. What this is
 
 Wayfarer is a single-user, no-auth AI travel planner. A FastAPI backend runs an agentic loop
-against Google Gemini, which calls 15 tools (real provider APIs + deterministic internal logic)
-to research and build a day-by-day itinerary. A React/Vite frontend shows the agent's research
-happening live (streamed tool-by-tool over SSE) and renders the resulting itinerary, budget, map,
-and flight/hotel recommendations.
+against Google Gemini, OpenRouter, or NVIDIA Direct, calling 15 tools (real provider APIs +
+deterministic internal logic) to research and build a day-by-day itinerary. A React/Vite frontend
+shows the agent's research happening live (streamed tool-by-tool over SSE) and renders the
+resulting itinerary, budget, map, and flight/hotel recommendations.
 
 Everything is stored in one local SQLite file — no external database, no user accounts.
 
@@ -29,7 +29,8 @@ FastAPI backend (main.py)
        │                            │
        │                            ▼
        │                   agent/orchestrator.py
-       │                   (Gemini tool-calling loop
+       │                   (LLM tool-calling loop across
+       │                    Gemini / OpenRouter / NVIDIA
        │                    + guardrails, see §5.4)
        │                            │
        │                    function_call / function_response
@@ -60,7 +61,7 @@ FastAPI backend (main.py)
 | Layer | Choice | Why |
 |---|---|---|
 | Backend framework | FastAPI + uvicorn | async-native, plays well with streaming and async tool calls |
-| LLM | Google Gemini (`gemini-3.5-flash-lite`) | 1M-token context, cheapest current Flash-tier model (see §8 for why we moved off Groq) |
+| LLM | Gemini (`gemini-3.5-flash-lite`), OpenRouter (`particle-ai/particle-1:free`), or NVIDIA Direct (`nvidia/nemotron-3-ultra-550b-a55b`) | Gemini gives a 1M-token context window (moved off Groq, see §8.3); OpenRouter and NVIDIA Direct run via OpenAI-compatible Chat Completions (`agent/chat_completions.py`) |
 | Frontend | React + Vite | fast dev loop, no framework overhead needed for a single-page app |
 | Storage | SQLite (stdlib `sqlite3`, no ORM) | single-user, zero-ops, file-based |
 | Map | Leaflet + OpenStreetMap tiles | free, no API key |
@@ -83,6 +84,7 @@ backend/
   backend.env.example       Template with signup links, no real values
   agent/
     orchestrator.py         The agent loop — see §5.4
+    chat_completions.py     OpenAI-compatible client for OpenRouter & NVIDIA Direct
     tool_schemas.py          Tool definitions (OpenAI-shaped) + Gemini schema converter
     registry.py              Dispatches a tool name/args to the actual Python function
   tools/                     One module per capability — see §5.6
@@ -94,6 +96,8 @@ frontend/
   src/
     App.jsx                  All top-level state + orchestration of API calls
     api.js                    fetch wrappers + the SSE stream reader
+    formatMoney.js            Currency formatting & converted flight estimate labels
+    remarkTravelText.js       Remark plugin for travel tables, dates, and flight details
     components/               See §6.2
     styles/global.css          Design tokens (colors, fonts, radii)
 ```
@@ -114,14 +118,24 @@ port can never drift apart (see §9 for the saga that motivated this).
 
 ### 5.2 `config.py` and environment variables
 
-`config.py` loads `backend.env` with `override=True` (so it always wins over any stray
-shell-level environment variable — this was a real bug we hit once). All settings are plain class
-attributes on a `Settings` singleton, imported everywhere as `from config import settings`.
+`config.py` loads `.env` at the project root, `backend/.env`, and then `backend/backend.env`
+with `override=True` (so `backend.env` always wins over stray shell-level environment variables —
+this was a real bug we hit once). All settings are plain class attributes on a `Settings` singleton,
+imported everywhere as `from config import settings`.
+
+If `LLM_PROVIDER` is unset, `config.py` defaults to `openrouter` when `OPENROUTER_API_KEY` is
+non-empty and `gemini` otherwise (`nvidia` can be chosen explicitly).
 
 | Env var | Used by | Get it at |
 |---|---|---|
-| `GEMINI_API_KEY` | `agent/orchestrator.py` (all LLM calls) | aistudio.google.com/apikey |
+| `LLM_PROVIDER` | `agent/orchestrator.py` | — (`gemini`, `openrouter`, or `nvidia`) |
+| `GEMINI_API_KEY` | `agent/orchestrator.py` | aistudio.google.com/apikey |
 | `GEMINI_MODEL` | same | — (defaults to `gemini-3.5-flash-lite`) |
+| `OPENROUTER_API_KEY` | `agent/chat_completions.py` | openrouter.ai/keys |
+| `OPENROUTER_MODEL` | same | — (defaults to `particle-ai/particle-1:free`) |
+| `OPENROUTER_FALLBACK_MODEL` | same | — (defaults to `baidu/ernie-5.5-flash-preview:free`; set empty to disable) |
+| `NVIDIA_API_KEY` | `agent/chat_completions.py` | build.nvidia.com |
+| `NVIDIA_MODEL` | same | — (defaults to `nvidia/nemotron-3-ultra-550b-a55b`) |
 | `GEOAPIFY_API_KEY` | `tools/places.py`, `tools/geocode.py` | myprojects.geoapify.com |
 | `TOMTOM_API_KEY` | `tools/routing.py` | developer.tomtom.com |
 | `OPENWEATHER_API_KEY` | `tools/weather.py` | home.openweathermap.org/api_keys |
@@ -146,6 +160,8 @@ messages (id, session_id, role, content, tool_calls, tool_call_id, name, created
 `itinerary`, `budget`, `flight_options`, `hotel_options`, and each message's `tool_calls` are
 stored as JSON text and parsed on read. A "session" *is* a trip *is* a chat — there's no
 separate concept for any of the three; deleting a session deletes its whole conversation.
+New sessions start with `DEFAULT_TRIP_TITLE = "New trip"`, and `rename_session(..., only_if_default=True)`
+lets the orchestrator auto-title a trip once without clobbering manual renames.
 
 **Migrations**: `trip_summary`, `flight_options`, `hotel_options` were added after the initial
 schema. Since `CREATE TABLE IF NOT EXISTS` doesn't add columns to an already-existing table,
@@ -153,54 +169,80 @@ schema. Since `CREATE TABLE IF NOT EXISTS` doesn't add columns to an already-exi
 on startup. Add new session-level columns there, not in `SCHEMA`, so existing `.db` files upgrade
 automatically instead of needing to be deleted.
 
-### 5.4 `agent/orchestrator.py` — the agent loop
+### 5.4 `agent/orchestrator.py` and `agent/chat_completions.py` — the agent loop
 
 This is the core of the system. `run_agent_turn(session_id, user_message, force=False)` is an
 async generator; each `yield` is one SSE event sent to the frontend. Event types: `tool_start`,
-`tool_end`, `itinerary_update`, `budget_update`, `flight_options`, `hotel_options`,
-`confirm_new_trip`, `token`, `done`, `error`.
+`tool_end`, `session_title`, `itinerary_update`, `budget_update`, `flight_options`,
+`hotel_options`, `confirm_new_trip`, `token`, `done`, `error`.
+
+Provider selection: `run_agent_turn()` picks `generate` based on `settings.llm_provider`:
+- `gemini`: `google.genai.Client` with `HttpRetryOptions` (3 attempts, 1–3s delay on HTTP `503`).
+- `openrouter`: `chat_completions.generate_openrouter_content()` with `reasoning: {"enabled": False}`,
+  optional `fallback_model` routing (`models: [primary, fallback]`), one short retry on
+  `upstream_provider_shared_pool` 429s, and structured `ChatCompletionsRateLimitError` messages.
+- `nvidia`: `chat_completions.generate_nvidia_content()` streaming SSE from NVIDIA's Chat
+  Completions endpoint (`chat_template_kwargs` enabling thinking/effort when tools are supplied),
+  a 150s overall / 60s read / 10s connect timeout, and `NvidiaConnectionError` handling.
 
 Step by step:
 
 1. **New-trip detection** (only if the session already has a saved itinerary, and `force` isn't
-   set): `_classify_new_trip()` makes one cheap Gemini call asking "is this message about a
+   set): `_classify_new_trip()` makes one cheap model call asking "is this message about a
    different destination, or continuing the current trip?" If it's a different trip, the turn
    stops immediately and yields `confirm_new_trip` — nothing is saved yet. The frontend shows a
    Yes/No banner; "Yes" creates a new session and resends the message there; "No" resends to the
    same session with `force=True`, which skips this check entirely.
 
-2. **Missing-essentials gate** (only if there's no itinerary yet, and not forced):
+2. **Automatic trip naming & currency detection**: if the session still has
+   `DEFAULT_TRIP_TITLE` (`"New trip"`), `_trip_title()` extracts a destination title (e.g.,
+   `"Tokyo trip"`) from the user's messages, calls `rename_session(..., only_if_default=True)`,
+   and yields `session_title`. `preferred_currency()` scans recent user messages for currency
+   codes/symbols/names and appends the display/budget currency to `SYSTEM_PROMPT`.
+
+3. **Missing-essentials gate** (only if there's no itinerary yet, and not forced):
    `_missing_essentials()` checks the running `trip_summary` plus the new message for the
    blocking essentials — origin, budget, dates/duration. If any are missing, the turn **never
    calls a single tool**: it saves the classifier's own clarifying question directly as the
    assistant's reply and returns. See §8.2 for why this is a hard gate rather than a prompt
    instruction.
 
-3. **Build the Gemini `contents` list** from the session's full message history
+4. **Build the `contents` list** from the session's full message history
    (`_build_contents()`), reconstructing `Content`/`Part`/`FunctionCall`/`FunctionResponse`
-   objects from the plain JSON stored in SQLite. Notably, Gemini's `thought_signature` (an opaque
-   continuity token for a specific tool-call exchange) is *not* persisted or replayed — this was
-   verified empirically to still work fine across turns (see git history / conversation log for
-   the test), so history reconstruction doesn't need to carry it.
+   objects from the plain JSON stored in SQLite (which `chat_completions._messages()` translates
+   into OpenAI-shaped `messages` for OpenRouter/NVIDIA). Notably, Gemini's `thought_signature`
+   (an opaque continuity token for a specific tool-call exchange) is *not* persisted or replayed
+   — verified empirically to work fine across turns.
 
-4. **The tool-calling loop**, up to `MAX_ITERATIONS = 20`: call Gemini with
+5. **The tool-calling loop**, up to `MAX_ITERATIONS = 20`: call the selected provider with
    `tools=[_TOOL]` → if the response contains `function_call` parts, execute each one via
    `agent/registry.py`, stream `tool_start`/`tool_end`, persist results, and loop; if it's a plain
-   text response, that's the final answer — save it, yield `token` + `done`, and return.
+   text response, check whether an incomplete itinerary needs repair (see below), then save the
+   final answer, yield `token` + `done`, and return.
 
+   - **Currency injection & conversion**: when `preferred_currency()` found a currency, it is
+     passed to `search_flights` and `calculate_budget` (via `setdefault`), and any `flight`
+     attached to a saved itinerary is converted with `convert_flight_prices()`.
+   - **Coverage gate & repair**: before saving an itinerary returned by
+     `optimize_itinerary`/`modify_itinerary`, `coverage_issues()` checks for missing/invalid dates,
+     missing day numbers, and empty days (`EMPTY_DAY` unless `rest_day=True`). Broken drafts are
+     rejected without saving (and `calculate_budget` won't overwrite `sessions.budget` while
+     `incomplete_plan` is non-empty). If the model tries to finish with an incomplete draft, one
+     repair pass (`requested_repair`) prompts it to fill the missing days; if still incomplete,
+     `_incomplete_plan_reply()` is returned without saving.
    - **Circuit breaker**: `TOOL_CALL_LIMITS` caps how many times a given tool can actually execute
      within one turn (e.g. `search_places: 5`). Once hit, further calls to that tool get a
      synthetic `{"error": "stop calling this, move on"}` instead of hitting the real API — no
      extra cost, and it reliably unsticks the model without ever letting it truly loop forever.
-   - **Side-effect persistence**: `optimize_itinerary`/`modify_itinerary` results save to
+   - **Side-effect persistence**: valid `optimize_itinerary`/`modify_itinerary` results save to
      `sessions.itinerary`; `calculate_budget` saves to `sessions.budget`; `search_flights` /
      `search_hotels` save their top-5 to `flight_options`/`hotel_options`. Each also emits its own
      SSE event so the frontend updates live, mid-turn, without waiting for the final text.
    - If `MAX_ITERATIONS` is exhausted without a text response, one final tool-free call is forced
      ("you've used your budget, wrap up now"); `FALLBACK_TEXT` is used if even that fails.
 
-5. **Rolling trip summary**: after every final response (success or forced wrap-up),
-   `_update_trip_summary()` makes one more Gemini call to fold the new exchange into a ~200-word
+6. **Rolling trip summary**: after every final response (success or forced wrap-up),
+   `_update_trip_summary()` makes one more model call to fold the new exchange into a ~200-word
    running summary, saved to `sessions.trip_summary`. This summary is prepended to the system
    instruction on the *next* turn, and is what the missing-essentials/new-trip checks read instead
    of re-deriving state from scratch each time. It's also shown verbatim in `TripDashboard.jsx`.
@@ -208,11 +250,11 @@ Step by step:
 ### 5.5 `agent/tool_schemas.py` and `agent/registry.py`
 
 `tool_schemas.py` defines all 15 tools once, in OpenAI's `{"type": "function", "function": {...}}`
-shape (`TOOLS`). `to_gemini_tool()` converts that into Gemini's `types.Tool` at import time,
-stripping keys Gemini's schema validator rejects (`additionalProperties` is the only one found so
-far — Gemini's parameter schema is a stricter JSON-Schema subset than OpenAI's). Keeping the
-canonical definition OpenAI-shaped means it'd be easy to point at a different OpenAI-compatible
-provider again without rewriting every tool description.
+shape (`TOOLS`). OpenRouter and NVIDIA Direct consume `TOOLS` directly via `chat_completions.py`,
+while `to_gemini_tool()` converts it into Gemini's `types.Tool` at import time, stripping keys
+Gemini's schema validator rejects (`additionalProperties` — Gemini's parameter schema is a stricter
+JSON-Schema subset than OpenAI's). Keeping one canonical OpenAI-shaped definition lets all three
+providers share identical tool schemas.
 
 `registry.py`'s `call_tool(name, args)` dispatches by name to the actual async/sync Python
 function in `tools/`, and `extract_itinerary(name, result)` recognizes which tools produce an
@@ -226,31 +268,35 @@ itinerary payload worth persisting.
 | `get_place_details` | `places.py` | Geoapify | Full detail (hours, website, contact) — only called for shortlisted places. |
 | `calculate_route`, `calculate_route_matrix` | `routing.py` | TomTom | No public-transit mode in TomTom; approximated with car/pedestrian. |
 | `get_weather` | `weather.py` | OpenWeather | Free tier only forecasts ~5 days out; further out, returns a note instead of fabricated data. |
-| `search_flights` | `flights.py` | Duffel | Test-mode key → sandbox pricing on "Duffel Airways," not real bookable fares. Also attaches a constructed Google Flights `redirect_url`. |
+| `search_flights` | `flights.py` | Duffel | Test-mode key → sandbox pricing on "Duffel Airways," not real bookable fares. Converts offer prices to the requested `currency` (`convert_flight_prices`) when exchange rates are available, preserving `original_price`/`original_currency`, and attaches a constructed Google Flights `redirect_url`. |
 | `search_hotels` | `hotels.py` | LiteAPI | Geocodes the location (`tools/geocode.py`), searches `/v3.0/hotels/rates`, matches the `hotels[]` static-content array to the `data[]` rates array by `hotelId`, takes the cheapest rate per hotel, returns top 10 cheapest-first. Sandbox key → test pricing. Also attaches a constructed Google Hotels `redirect_url`. |
 | `search_events`, `get_travel_requirements` | `events.py`, `travel_requirements.py` | DuckDuckGo (`web_search.py`, shared helper) | No key, but genuinely rate-limits under repeated use (observed firsthand, not theoretical) — handled gracefully (returns an error the agent can talk around), not a crash. |
-| `convert_currency` | `currency.py` | Frankfurter | No key. |
-| `calculate_budget` | `budget.py` | — (internal) | Pure arithmetic; compares against `total_budget` if given. |
+| `convert_currency` | `currency.py` | Frankfurter | No key (uses `api.frankfurter.dev/v2/rate`). `currency.py` also provides `preferred_currency()` to infer currency from user messages. |
+| `calculate_budget` | `budget.py` | — (internal) | Pure arithmetic; accepts optional `currency` and compares against `total_budget` if given. |
 | `optimize_itinerary` | `optimizer.py` | — (internal) | See below. |
-| `validate_itinerary` | `validator.py` | — (internal) | Checks time overlaps, activity-count vs. pace, weather conflicts, budget overrun. |
-| `modify_itinerary` | `modifier.py` | — (internal) | Removes/adds one activity on a given day of an existing itinerary object; preserves `flight`/`hotel`/everything else untouched since it only touches `days[].activities`. |
+| `validate_itinerary` | `validator.py` | — (internal) | Runs `coverage_issues()` (missing/invalid dates, missing days, empty days unless `rest_day=True`), plus checks time overlaps, excessive gaps, activity-count vs. pace, weather conflicts, and budget overruns. |
+| `modify_itinerary` | `modifier.py` | — (internal) | Removes/adds one activity on a given day of an existing itinerary object (clearing `rest_day` if an activity is added); preserves `flight`/`hotel`/everything else untouched since it only touches `days[].activities`. |
 
 **`optimize_itinerary` in detail**: places are polar-sorted around their geographic centroid
 (`_polar_sort`) so consecutive places in the list tend to be near each other, then divided across
-days. The per-day quota is **recomputed each day** as
-`min(pace_target, ceil(remaining_places / remaining_days))` rather than a fixed quota — this
-fixes a real bug where a fixed quota let Day 1 greedily consume most of a short place list, leaving
-later days thin or empty (see §9). `flight`/`hotel` are optional passthrough arguments the agent
-fills in from its own `search_flights`/`search_hotels` results; they're not looked up again here.
+days (skipping any explicit `rest_days`, which are recorded as `{"rest_day": True, "activities": []}`).
+The per-day quota is **recomputed each day** as `min(pace_target, ceil(remaining_places / remaining_days))`
+rather than a fixed quota — this fixes a real bug where a fixed quota let Day 1 greedily consume
+most of a short place list, leaving later days thin or empty (see §9). `flight`/`hotel` are
+optional passthrough arguments the agent fills in from its own `search_flights`/`search_hotels`
+results; they're not looked up again here.
 
 ### 5.7 `routers/`
 
 `chat.py`: `POST /api/chat/stream` wraps `run_agent_turn()` in a `StreamingResponse`
-(`text/event-stream`), one `data: {...}\n\n` line per yielded event.
+(`text/event-stream`), one `data: {...}\n\n` line per yielded event, translating Gemini `503`
+`ServerError`s into a friendly overload message.
 
 `trips.py`: plain CRUD over `database.py` — `GET/POST /api/sessions`, `GET/PATCH/DELETE
-/api/sessions/{id}`. `GET /api/sessions/{id}` also attaches the session's `messages` (filtered to
-user/assistant turns with content — tool-call bookkeeping rows aren't sent to the frontend).
+/api/sessions/{id}`. `GET /api/sessions/{id}` attaches the session's `messages` (filtered to
+user/assistant turns with content — tool-call bookkeeping rows aren't sent to the frontend) and
+converts stored `itinerary.flight` and `flight_options` prices to the preferred/budget currency
+on read.
 
 ---
 
@@ -263,9 +309,16 @@ All state lives in `App.jsx`: `sessions`, `activeId`, `messages`, `itinerary`, `
 streaming text), `pendingConfirm` (new-trip banner state), `showDashboard`.
 
 `sendToAgent(sessionId, text, force)` is the single place that calls `streamChat()` and dispatches
-every SSE event type to the right state setter. `handleSend()` (user typed something) appends the
-user bubble once and delegates to `sendToAgent`; `resolveNewTripConfirm(startNew)` handles both
+every SSE event type to the right state setter (including `session_title` updates and marking
+`tool_end` items with `result.error` as `"failed"`). `handleSend()` (user typed something) appends
+the user bubble once and delegates to `sendToAgent`; `resolveNewTripConfirm(startNew)` handles both
 banner outcomes without re-adding a duplicate user bubble.
+
+Assistant messages are formatted with `react-markdown`, `remark-gfm`, and the custom
+`remarkTravelText` plugin (`remarkTravelText.js`), which strips decorative emojis, normalizes
+keycap numbers, cleans up date/time spacing, and formats `Item / Details` summary tables and
+flight details cells. `formatMoney.js` provides `formatMoney()` and `flightPriceLabel()` (prefixing
+`≈` for converted currency estimates) across the budget and travel cards.
 
 The assistant's final text is revealed with a client-side typewriter effect (`revealText()`) —
 the backend sends the complete text in one `token` event, not a real token stream; the reveal
@@ -276,23 +329,24 @@ animation is purely cosmetic, done client-side to avoid an extra round trip.
 | Component | Purpose |
 |---|---|
 | `Sidebar` | Trip list, new/rename/delete-with-confirm |
-| `ChatPanel` | Message list, empty state, new-trip confirm banner, hosts `Composer` |
+| `ChatPanel` | Message list (Markdown + `remarkTravelText`), empty state, new-trip confirm banner, hosts `Composer` |
 | `Composer` | The input box; placeholder text changes based on *why* it's disabled (streaming vs. awaiting confirm) |
-| `ActivityFeed` | Live "Finding the best flights for you…" pills while a turn is in flight |
-| `ItineraryPanel` | The right-hand compact view: map, travel summary, budget chart, budget meter, recommended options, day cards |
+| `ActivityFeed` | Live status indicator while running plus a collapsible "Research activity" breakdown grouping repeated tool calls (`×N`, `In progress` / `N unavailable` / `Done`) |
+| `ItineraryPanel` | The right-hand compact view (scrolls back to top on itinerary update): map, travel summary, budget chart, budget meter, recommended options, day cards |
 | `TripDashboard` | Full-screen modal — same data, larger layout, plus the trip summary text |
-| `DayCard` | One day's schedule (boarding-pass-style time rail) |
-| `TripMap` | Leaflet map, one color per day, dashed route lines between that day's stops |
-| `TravelSummary` | The *chosen* flight/hotel cards (from `itinerary.flight`/`itinerary.hotel`) |
+| `DayCard` | One day's schedule (boarding-pass-style time rail; shows `"Rest day"` for `rest_day` days) |
+| `TripMap` | Leaflet map, one color per day, dashed route lines between that day's stops (`animate: false` on bounds fit) |
+| `TravelSummary` | The *chosen* flight/hotel cards (from `itinerary.flight`/`itinerary.hotel`), using `flightPriceLabel()` |
 | `RecommendedOptions` | The top-5 flight/hotel *options* (from `flightOptions`/`hotelOptions`), each linking out via `redirect_url`. Takes a `layout` prop: `"column"` (stacked, used in the sidebar) or `"row"` (hotels left / flights right, used in the dashboard) |
-| `BudgetMeter` | Segmented bar breakdown by category |
+| `BudgetMeter` | Segmented bar breakdown by category (`formatMoney`) |
 | `BudgetTrendChart` | Line chart: cumulative spend across trip days vs. a dashed budget-ceiling reference line. Flights+hotel cost is charged to "Day 0" (pre-trip), the rest spread evenly across days. Clickable to open the dashboard (`expandable` prop turns this off inside the dashboard itself) |
 
 ### 6.3 SSE event → UI mapping
 
 | Event | Frontend effect |
 |---|---|
-| `tool_start` / `tool_end` | `ActivityFeed` pill added / marked done |
+| `tool_start` / `tool_end` | `ActivityFeed` item added / marked `"done"` or `"failed"` (grouped by label) |
+| `session_title` | Updates `"New trip"` session title in `Sidebar` |
 | `itinerary_update` | `setItinerary()` — day cards, map, travel summary, budget chart all re-render |
 | `budget_update` | `setBudget()` |
 | `flight_options` / `hotel_options` | `setFlightOptions()` / `setHotelOptions()` — feeds `RecommendedOptions` |
@@ -305,9 +359,9 @@ animation is purely cosmetic, done client-side to avoid an extra round trip.
 
 ## 7. Setup & running
 
-See the top-level `README.md`. Short version: `pip install -r backend/requirements.txt`, fill in
-`backend/backend.env`, `python backend/main.py`; separately `npm install && npm run dev` in
-`frontend/`.
+See the top-level `README.md`. Short version: `python -m pip install -r backend/requirements.txt`,
+copy `backend/backend.env.example` to `backend/backend.env` and fill in your keys, then run
+`python main.py` from `backend/`; separately `npm ci && npm run dev` in `frontend/`.
 
 ---
 
