@@ -1,6 +1,5 @@
-import httpx
-
 from config import settings
+from tools.http_client import request_json
 
 DUFFEL_BASE = "https://api.duffel.com"
 
@@ -15,11 +14,6 @@ def _headers() -> dict:
 
 
 async def duffel_post(path: str, data: dict) -> dict:
-    if not settings.duffel_api_key:
-        return {"error": "DUFFEL_API_KEY is not configured in backend.env"}
-
-    async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(f"{DUFFEL_BASE}{path}", json={"data": data}, headers=_headers())
-        if resp.status_code >= 400:
-            return {"error": f"Duffel API error {resp.status_code}", "detail": resp.text[:500]}
-        return resp.json()
+    return await request_json(
+        "Duffel", "DUFFEL_API_KEY", "POST", f"{DUFFEL_BASE}{path}", timeout=30, json={"data": data}, headers=_headers()
+    )

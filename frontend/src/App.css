@@ -1,46 +1,165 @@
 .app-shell {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) 380px;
-  height: 100vh;
-  position: relative;
+  grid-template-columns: 220px minmax(320px, 372px) minmax(0, 1fr);
+  height: 100dvh;
+}
+
+.app-shell.is-new {
+  grid-template-columns: 220px minmax(0, 1fr);
 }
 
 .app-shell > * {
-  min-height: 0;
   min-width: 0;
+  min-height: 0;
+}
+
+.view-tabs {
+  display: none;
 }
 
 .error-toast {
   position: fixed;
-  bottom: 24px;
+  bottom: 100px;
   left: 50%;
+  z-index: 1100; /* above the map's own controls */
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 12px 12px 12px 18px;
   transform: translateX(-50%);
-  background: #2a1418;
-  border: 1px solid var(--rose);
-  color: #f3c6c9;
-  padding: 12px 18px;
-  border-radius: var(--radius-m);
-  font-size: 13px;
-  max-width: 480px;
-  cursor: pointer;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  z-index: 50;
+  border: 1px solid var(--danger);
+  border-radius: 16px;
+  background: var(--danger-wash);
+  box-shadow: var(--shadow);
 }
 
-@media (max-width: 1100px) {
-  .app-shell {
-    grid-template-columns: 220px minmax(0, 1fr);
-  }
-  .itinerary-panel {
-    display: none;
+.error-toast > span {
+  flex: 1;
+  margin-right: 6px;
+}
+
+.error-toast .pill {
+  flex: none;
+  min-height: 34px;
+  padding: 0 13px;
+}
+
+/* Over the plan, so it never hides the message that failed. */
+@media (min-width: 1181px) {
+  .app-shell:not(.is-new) .error-toast {
+    left: calc(50% + 296px);
+    bottom: 24px;
   }
 }
 
-@media (max-width: 720px) {
+/* Trips move into a tab here, so chat and plan keep their room. */
+@media (max-width: 1180px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    grid-template: minmax(0, 1fr) auto / minmax(300px, 340px) minmax(0, 1fr);
   }
-  .sidebar {
+
+  .app-shell.is-new {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell:not([data-view="trips"]) .sidebar,
+  .app-shell.is-new[data-view="trips"] .start,
+  .app-shell:not(.is-new)[data-view="trips"] .chat-panel {
     display: none;
+  }
+
+  .error-toast {
+    bottom: 140px;
+  }
+
+  .view-tabs {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 12px max(6px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--card);
+  }
+
+  .view-tabs button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 110px;
+    min-height: 44px;
+    border: 0;
+    border-radius: 12px;
+    background: none;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .view-tabs button[aria-current] {
+    background: var(--accent-wash);
+    color: var(--accent);
+  }
+
+  .tab-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    overflow: hidden;
+    text-indent: 100%;
+    white-space: nowrap;
+  }
+}
+
+/* Between 761 and 1180 the plan is always beside the chat, so it needs no tab. */
+@media (min-width: 761px) and (max-width: 1180px) {
+  .view-tabs .tab-plan {
+    display: none;
+  }
+
+  .app-shell:not(.is-new) .error-toast {
+    left: calc(50% + 170px);
+    max-width: calc(100vw - 372px);
+  }
+
+  .app-shell[data-view="plan"] .tab-chat {
+    background: var(--accent-wash);
+    color: var(--accent);
+  }
+}
+
+@media (max-width: 760px) {
+  .app-shell,
+  .app-shell.is-new {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell:not([data-view="chat"]) .chat-panel,
+  .app-shell:not([data-view="plan"]) .plan {
+    display: none;
+  }
+
+  .composer textarea,
+  .trip input {
+    font-size: 16px; /* iPhones zoom in on smaller fields */
+  }
+
+  .view-tabs button {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .error-toast {
+    flex-wrap: wrap;
+    width: calc(100vw - 24px);
+  }
+
+  .error-toast > span {
+    flex-basis: 100%;
   }
 }

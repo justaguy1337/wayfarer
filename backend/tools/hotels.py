@@ -1,7 +1,6 @@
-import httpx
-
 from config import settings
 from tools.geocode import geocode
+from tools.http_client import ServiceError, request_json
 from tools.redirect_links import google_hotels_url
 
 LITEAPI_URL = "https://api.liteapi.travel/v3.0/hotels/rates"
@@ -10,9 +9,9 @@ SEARCH_RADIUS_M = 8000
 
 def _cheapest_rate(rate_entry: dict) -> tuple[float, str] | None:
     best = None
-    for room_type in rate_entry.get("roomTypes", []):
-        for rate in room_type.get("rates", []):
-            total = (rate.get("retailRate", {}).get("total") or [{}])[0]
+    for room_type in rate_entry.get("roomTypes") or []:
+        for rate in room_type.get("rates") or []:
+            total = ((rate.get("retailRate") or {}).get("total") or [{}])[0]
             amount = total.get("amount")
             if amount is None:
                 continue
@@ -28,12 +27,13 @@ async def search_hotels(
     guests: int = 1,
     max_price: float | None = None,
 ) -> dict:
-    if not settings.liteapi_key:
-        return {"error": "LITEAPI_KEY is not configured in backend.env"}
-
-    coords = await geocode(location)
+    search_link = google_hotels_url("", location)
+    try:
+        coords = await geocode(location)
+    except ServiceError as exc:
+        return {"error": str(exc), "search_link": search_link}
     if not coords:
-        return {"error": f"Could not resolve location '{location}'"}
+        return {"error": f"Could not resolve location '{location}'", "search_link": search_link}
     lat, lon = coords
 
     body = {
@@ -48,18 +48,19 @@ async def search_hotels(
         "timeout": 8,
     }
 
-    async with httpx.AsyncClient(timeout=20) as client:
-        resp = await client.post(
-            LITEAPI_URL, json=body, headers={"X-API-Key": settings.liteapi_key, "Content-Type": "application/json"}
+    try:
+        data = await request_json(
+            "LiteAPI", "LITEAPI_KEY", "POST", LITEAPI_URL,
+            json=body, headers={"X-API-Key": settings.liteapi_key, "Content-Type": "application/json"},
         )
-        if resp.status_code >= 400:
-            return {"error": f"LiteAPI error {resp.status_code}", "detail": resp.text[:300]}
-        data = resp.json()
+    except ServiceError as exc:
+        return {"error": str(exc), "search_link": search_link}
 
-    rates_by_hotel_id = {d.get("hotelId"): d for d in data.get("data", [])}
+    live = settings.liteapi_key.startswith("prod_")
+    rates_by_hotel_id = {d.get("hotelId"): d for d in data.get("data") or []}
 
     hotels = []
-    for h in data.get("hotels", []):
+    for h in data.get("hotels") or []:
         rate_entry = rates_by_hotel_id.get(h.get("id"))
         cheapest = _cheapest_rate(rate_entry) if rate_entry else None
         if cheapest is None:
@@ -78,15 +79,20 @@ async def search_hotels(
                 "price": round(price, 2),
                 "currency": currency,
                 "redirect_url": google_hotels_url(h.get("name") or "", location),
+                "live_mode": live,
             }
         )
 
     hotels.sort(key=lambda x: x["price"])
 
-    return {
+    result = {
         "location": location,
         "check_in": check_in,
         "check_out": check_out,
         "guests": guests,
         "hotels": hotels[:10],
+        "search_link": search_link,
     }
+    if not live:
+        result["note"] = "Test data: these rates are not real. Tell the user, and share the search_link for real prices."
+    return result

@@ -2,14 +2,11 @@ from tools.web_search import web_search
 
 
 async def get_travel_requirements(nationality: str, destination: str, travel_date: str) -> dict:
-    query = (
-        f"official visa and entry requirements for {nationality} citizens traveling to "
-        f"{destination} {travel_date} passport validity site:gov OR site:mofa OR site:embassy"
-    )
+    query = f"{destination} visa and entry requirements for {nationality} citizens {travel_date[:4]} official embassy"
     try:
         raw = await web_search(query, 8)
     except Exception as exc:
-        return {"error": f"Web search failed: {exc}"}
+        return {"error": f"Web search was unavailable ({type(exc).__name__}). Tell the user to check visa rules on the destination's official embassy site."}
 
     sources = [
         {"title": r.get("title"), "summary": r.get("body"), "source_url": r.get("href")}

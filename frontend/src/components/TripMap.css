@@ -1,30 +1,54 @@
-.map-wrap {
-  height: 260px;
-  flex-shrink: 0;
-  border-radius: var(--radius-m);
-  overflow: hidden;
-  border: 1px solid var(--line-soft);
+.trip-map {
+  position: relative;
+  min-height: 0;
+  background: #ecebea;
 }
 
-.map-empty {
-  height: 120px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-faint);
-  font-size: 12.5px;
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-m);
+.trip-map .trip-map-box {
+  position: absolute; /* the map library sets relative, which has no height here */
+  inset: 0;
+  font-family: var(--body);
 }
 
-.leaflet-popup-content-wrapper {
-  background: #161d2e;
-  color: #edeff5;
-  font-family: "Manrope", sans-serif;
-  font-size: 12.5px;
-  border-radius: 8px;
+.trip-map > p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
 }
 
-.leaflet-popup-tip {
-  background: #161d2e;
+.map-stop {
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font: 500 13px/24px var(--display);
+  text-align: center;
+  box-shadow: 0 3px 8px rgba(35, 31, 35, 0.3);
+}
+
+.map-dot {
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #8b83a8;
+}
+
+.map-dot::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+.map-dot:hover {
+  background: var(--accent);
 }

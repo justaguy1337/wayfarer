@@ -23,7 +23,7 @@ export default function ActivityFeed({ items = [], live = false }) {
         </div>
       )}
       {items.length > 0 && (
-        <details className="research-details">
+        <details className="research-details" open={live}>
           <summary>Research activity</summary>
           <ul>
             {[...grouped].map(([label, counts]) => (

@@ -1,197 +1,160 @@
 .sidebar {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  background: var(--surface);
-  border-right: 1px solid var(--line-soft);
-  padding: 20px 14px;
-  gap: 16px;
+  gap: 18px;
+  padding: 18px 12px;
+  border-right: 1px solid var(--line);
 }
 
 .sidebar-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-family: var(--font-display);
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--text);
-  padding: 0 4px;
+  gap: 9px;
+  padding-left: 8px;
+  font: 500 19px/1 var(--display);
+  letter-spacing: -0.03em;
 }
 
-.brand-icon {
-  width: 20px;
-  height: 20px;
-  color: var(--amber);
+.sidebar-brand > svg {
+  color: var(--accent);
 }
 
-.new-trip-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: transparent;
-  border: 1px dashed var(--line);
-  color: var(--text-muted);
-  border-radius: var(--radius-m);
-  padding: 10px 12px;
-  font-size: 13.5px;
-  font-weight: 600;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
-}
-
-.new-trip-btn:hover {
-  border-color: var(--amber-dim);
-  color: var(--amber);
-  background: rgba(232, 163, 61, 0.06);
+.sidebar-brand .icon-btn {
+  margin-left: auto;
 }
 
 .trip-list {
   flex: 1;
   min-height: 0;
+  margin: 0;
+  padding: 2px;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  list-style: none;
 }
 
-.trip-list-empty {
-  color: var(--text-faint);
-  font-size: 13px;
-  padding: 8px 4px;
-}
-
-.trip-stub {
+.trip {
   position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-s);
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition: background 0.15s, border-color 0.15s;
+  border-radius: 12px;
+  transition: background 0.18s;
 }
 
-.trip-stub:hover {
-  background: var(--surface-hover);
+.trip + .trip {
+  margin-top: 2px;
 }
 
-.trip-stub.active {
-  background: var(--surface-raised);
-  border-color: var(--line);
+.trip:hover {
+  background: var(--hover);
 }
 
-.trip-stub.active .trip-stub-notch {
-  background: var(--amber);
+.trip.active {
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--line);
 }
 
-.trip-stub-notch {
-  width: 3px;
-  align-self: stretch;
-  border-radius: 3px;
-  background: var(--line);
-  flex-shrink: 0;
-}
-
-.trip-stub-body {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
+.trip-open {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  text-align: left;
 }
 
 .trip-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
+  display: block;
   overflow: hidden;
+  font-weight: 500;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.trip-time {
-  font-size: 11.5px;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
+.trip-time,
+.trip-empty,
+.sidebar-footer {
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
-.trip-stub-actions {
+.trip-empty,
+.sidebar-footer {
+  padding: 0 10px;
+}
+
+.trip-actions {
+  position: absolute;
+  right: 5px;
+  bottom: 3px;
   display: flex;
-  gap: 4px;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity 0.18s;
 }
 
-.trip-stub:hover .trip-stub-actions {
+.trip-actions .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.trip:hover .trip-actions,
+.trip:focus-within .trip-actions,
+.trip.active .trip-actions {
   opacity: 1;
 }
 
-.trip-stub-actions button {
-  background: transparent;
-  border: none;
-  color: var(--text-faint);
-  padding: 4px;
-  border-radius: 4px;
+.trip input {
+  width: 100%;
+  padding: 10px 11px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.trip-confirm {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
 }
 
-.trip-stub-actions button:hover {
-  color: var(--rose);
-  background: rgba(217, 115, 124, 0.1);
+.trip-confirm span {
+  flex-basis: 100%;
 }
 
-.trip-rename-input {
-  flex: 1;
-  background: var(--bg);
-  border: 1px solid var(--amber-dim);
-  border-radius: 4px;
-  color: var(--text);
+.trip-confirm .pill {
+  min-height: 32px;
+  padding: 0 13px;
   font-size: 13px;
-  padding: 4px 6px;
-  font-family: var(--font-body);
 }
 
-.trip-stub-confirm {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--text-muted);
-  white-space: nowrap;
+.pill.danger {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
-.trip-stub-confirm button {
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 2px 8px;
-  font-size: 11.5px;
-  font-weight: 600;
+@media (max-width: 1180px) {
+  .sidebar {
+    border-right: 0;
+  }
+
+  .is-new .sidebar {
+    width: min(100%, 460px);
+    margin: 0 auto;
+  }
 }
 
-.trip-stub-confirm .confirm-yes {
-  color: var(--rose);
-  border-color: rgba(217, 115, 124, 0.4);
-}
+@media (hover: none) {
+  .trip-actions {
+    top: 5px;
+    bottom: auto;
+    opacity: 1;
+  }
 
-.trip-stub-confirm .confirm-yes:hover {
-  background: rgba(217, 115, 124, 0.12);
-}
+  .trip-actions .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
 
-.trip-stub-confirm .confirm-no {
-  color: var(--text-muted);
-}
-
-.trip-stub-confirm .confirm-no:hover {
-  background: var(--surface-hover);
-}
-
-.sidebar-footer {
-  font-size: 11px;
-  color: var(--text-faint);
-  padding: 0 4px;
-  line-height: 1.5;
+  .trip-open {
+    padding-right: 98px;
+  }
 }

@@ -35,3 +35,11 @@ npm-debug.log*
 
 # database
 travel_agent.db
+
+# Working notes and output from AI and design tools
+.impeccable/
+.playwright-mcp/
+.superpowers/
+docs/
+DESIGN.md
+PRODUCT.md

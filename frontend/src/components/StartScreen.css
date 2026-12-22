@@ -1,0 +1,83 @@
+.start {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 56px;
+  padding: 40px 56px;
+  overflow-y: auto;
+  background: radial-gradient(60% 55% at 88% 0, var(--glow), transparent);
+  container-type: inline-size;
+}
+
+.start h1 {
+  font-size: 60px;
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+}
+
+.start h1 span {
+  color: var(--muted);
+}
+
+.start-main > p {
+  max-width: 34em;
+  margin: 20px 0 26px;
+  color: var(--ink-2);
+  font-size: 18px;
+  line-height: 1.6;
+}
+
+.start .composer {
+  margin: 0 0 14px;
+}
+
+.start .composer textarea {
+  min-height: 72px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.start-stage {
+  padding: 48px 44px;
+  border-radius: 22px;
+  background: var(--stage);
+}
+
+.start-example {
+  padding: 22px 24px 14px;
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.start-example h2 {
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+
+@media (max-width: 1000px) {
+  .start {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: safe center;
+    gap: 36px;
+    padding: 36px 32px;
+  }
+
+  .start-stage {
+    padding: 28px 24px;
+  }
+}
+
+@media (max-width: 760px) {
+  .start {
+    align-content: start;
+    padding: 36px 18px 24px;
+  }
+
+  .start h1 {
+    font-size: 42px;
+  }
+
+  .start-main > p {
+    font-size: 16px;
+  }
+}

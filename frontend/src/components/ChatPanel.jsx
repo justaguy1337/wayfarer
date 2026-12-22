@@ -4,7 +4,6 @@ import remarkGfm from "remark-gfm";
 import remarkTravelText from "../remarkTravelText";
 import ActivityFeed from "./ActivityFeed";
 import Composer from "./Composer";
-import { PlaneIcon } from "./icons";
 import "./ChatPanel.css";
 
 const markdownPlugins = [remarkGfm, remarkTravelText];
@@ -32,29 +31,19 @@ function Bubble({ role, content, activities }) {
   );
 }
 
-export default function ChatPanel({ messages, pending, onSend, disabled, pendingConfirm, onResolveConfirm }) {
+export default function ChatPanel({ messages, pending, composer, view, pendingConfirm, onResolveConfirm }) {
   const scrollRef = useRef(null);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages, pending?.text, pending?.activities?.length, pendingConfirm]);
-
-  const isEmpty = messages.length === 0 && !pending;
+    scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight);
+  }, [messages, pending?.text, pending?.activities?.length, pendingConfirm, view]);
 
   return (
-    <section className="chat-panel">
-      <div className="chat-scroll" ref={scrollRef}>
-        {isEmpty && (
-          <div className="chat-empty">
-            <PlaneIcon className="chat-empty-icon" />
-            <h1>Where to, next?</h1>
-            <p>
-              Tell me your destination, dates, budget and what you like — I'll research flights, hotels,
-              weather and places, then build a day-by-day plan with you.
-            </p>
-          </div>
-        )}
-
+    <section className="chat-panel" aria-label="Chat">
+      <p className="sr-only" role="status">
+        {!pending && messages.at(-1)?.role === "assistant" && "Wayfarer has replied"}
+      </p>
+      <div className="chat-scroll" ref={scrollRef} tabIndex={0} role="group" aria-label="Messages">
         {messages.map((m, i) => (
           <Bubble key={i} role={m.role} content={m.content} activities={m.activities} />
         ))}
@@ -74,16 +63,16 @@ export default function ChatPanel({ messages, pending, onSend, disabled, pending
 
         {pendingConfirm && (
           <div className="bubble-row assistant">
-            <div className="confirm-banner">
+            <div className="confirm-banner" role="alert">
               <p>
                 This sounds like a different trip{pendingConfirm.currentDestination ? ` from your current one to ${pendingConfirm.currentDestination}` : ""}.
                 Start a new chat for it?
               </p>
               <div className="confirm-banner-actions">
-                <button className="confirm-banner-yes" onClick={() => onResolveConfirm(true)}>
+                <button className="pill primary" onClick={() => onResolveConfirm(true)}>
                   Yes, new trip
                 </button>
-                <button className="confirm-banner-no" onClick={() => onResolveConfirm(false)}>
+                <button className="pill" onClick={() => onResolveConfirm(false)}>
                   No, continue here
                 </button>
               </div>
@@ -92,11 +81,7 @@ export default function ChatPanel({ messages, pending, onSend, disabled, pending
         )}
       </div>
 
-      <Composer
-        onSend={onSend}
-        disabled={disabled || !!pendingConfirm}
-        placeholderWhenDisabled={pendingConfirm ? "Please confirm above first…" : "Wayfarer is working on it…"}
-      />
+      <Composer {...composer} autoFocus={!!pending} placeholder="Change a day or ask anything" />
     </section>
   );
 }

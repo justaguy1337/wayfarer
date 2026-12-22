@@ -1,64 +1,69 @@
-import "./RecommendedOptions.css";
-import { flightPriceLabel } from "../formatMoney";
+import { flightPriceLabel, formatMoney, isTestData } from "../formatMoney";
+import { formatLeg } from "../dates";
 
-function FlightRow({ flight }) {
-  const segments = flight.itineraries?.[0]?.segments;
-  const first = segments?.[0];
-  const route = first ? `${first.from} → ${segments.at(-1).to}` : null;
-  const stops = flight.itineraries?.[0]?.stops;
+function Option({ href, title, meta, price, priceNote, test }) {
+  const Row = href ? "a" : "div";
   return (
-    <a className="rec-row" href={flight.redirect_url} target="_blank" rel="noopener noreferrer">
-      <div className="rec-row-main">
-        <span className="rec-row-title">{route || "Flight option"}</span>
-        <span className="rec-row-meta">
-          {first?.carrier}
-          {stops != null && ` · ${stops === 0 ? "Nonstop" : `${stops} stop${stops > 1 ? "s" : ""}`}`}
+    <li>
+      <Row className="option" {...(href && { href, target: "_blank", rel: "noopener noreferrer" })}>
+        <span>
+          <span className="option-title">{title}</span>
+          <span className="option-meta">{meta}</span>
         </span>
-      </div>
-      <span className="rec-row-price" title={flight.conversion_unavailable ? "Exchange rate unavailable. Showing the quoted currency." : undefined}>
-        {flightPriceLabel(flight)}
-      </span>
-    </a>
+        <span className="option-side">
+          <span title={priceNote}>{price}</span>
+          {test && <span className="tag warn">Test data</span>}
+        </span>
+      </Row>
+    </li>
   );
 }
 
-function HotelRow({ hotel }) {
+function flightOption(flight) {
+  const [leg] = flight.itineraries ?? [];
+  const first = leg?.segments?.[0];
+  const stops = leg?.stops;
+  return {
+    href: flight.redirect_url,
+    title: first ? `${first.from} to ${leg.segments.at(-1).to}` : "Flight option",
+    meta: [
+      first?.carrier,
+      stops != null && (stops === 0 ? "Nonstop" : `${stops} ${stops === 1 ? "stop" : "stops"}`),
+      formatLeg(leg),
+    ].filter(Boolean).join(", "),
+    price: flightPriceLabel(flight),
+    priceNote: flight.conversion_unavailable ? "Exchange rate unavailable. Showing the quoted currency." : undefined,
+    test: isTestData(flight),
+  };
+}
+
+const hotelOption = (hotel) => ({
+  href: hotel.redirect_url || hotel.source_url,
+  title: hotel.name,
+  meta: hotel.rating != null ? `Rated ${hotel.rating}` : (hotel.summary?.slice(0, 70) ?? hotel.address),
+  price: formatMoney(hotel.price, hotel.currency),
+  test: isTestData(hotel),
+});
+
+function Group({ title, options }) {
+  if (!options?.length) return null;
   return (
-    <a className="rec-row" href={hotel.redirect_url || hotel.source_url} target="_blank" rel="noopener noreferrer">
-      <div className="rec-row-main">
-        <span className="rec-row-title">{hotel.name}</span>
-        {hotel.summary && <span className="rec-row-meta">{hotel.summary.slice(0, 70)}...</span>}
-      </div>
-      <span className="rec-row-arrow">↗</span>
-    </a>
+    <section className="card">
+      <h2>{title}</h2>
+      <ul className="options">
+        {options.map((option, i) => <Option key={i} {...option} />)}
+      </ul>
+    </section>
   );
 }
 
-export default function RecommendedOptions({ flights, hotels, layout = "column" }) {
-  if ((!flights || flights.length === 0) && (!hotels || hotels.length === 0)) return null;
-
-  const hotelGroup = hotels && hotels.length > 0 && (
-    <div className="recommended-group">
-      <span className="recommended-title">Recommended hotels</span>
-      {hotels.map((h, i) => (
-        <HotelRow key={h.name + i} hotel={h} />
-      ))}
-    </div>
-  );
-
-  const flightGroup = flights && flights.length > 0 && (
-    <div className="recommended-group">
-      <span className="recommended-title">Recommended flights</span>
-      {flights.map((f, i) => (
-        <FlightRow key={f.id || i} flight={f} />
-      ))}
-    </div>
-  );
-
+export default function RecommendedOptions({ flights, hotels }) {
+  // ZZ is Duffel's invented test airline. New searches leave it out, but older trips still have it saved.
+  const real = flights?.filter((f) => f.itineraries?.[0]?.segments?.[0]?.carrier !== "ZZ");
   return (
-    <div className={`recommended recommended-${layout}`}>
-      {hotelGroup}
-      {flightGroup}
-    </div>
+    <>
+      <Group title="Recommended hotels" options={hotels?.map(hotelOption)} />
+      <Group title="Recommended flights" options={real?.map(flightOption)} />
+    </>
   );
 }

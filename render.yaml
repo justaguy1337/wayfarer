@@ -1,0 +1,32 @@
+# Render: New > Blueprint > pick this repository. It asks for each value marked "sync: false".
+services:
+  - type: web
+    name: wayfarer
+    runtime: docker
+    plan: starter # the free plan can't keep files, so trips would be lost
+    healthCheckPath: /api/health
+    disk:
+      name: trips
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: APP_PASSWORD
+        sync: false
+      - key: LLM_PROVIDER # openrouter, gemini or nvidia
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: NVIDIA_API_KEY
+        sync: false
+      - key: GEOAPIFY_API_KEY
+        sync: false
+      - key: TOMTOM_API_KEY
+        sync: false
+      - key: OPENWEATHER_API_KEY
+        sync: false
+      - key: DUFFEL_API_KEY
+        sync: false
+      - key: LITEAPI_KEY
+        sync: false
