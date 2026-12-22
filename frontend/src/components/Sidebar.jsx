@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { PlaneIcon, PlusIcon, TrashIcon, PencilIcon } from "./icons";
+import ThemeToggle from "./ThemeToggle";
 import "./Sidebar.css";
 
 function relativeTime(ts) {
@@ -10,7 +11,7 @@ function relativeTime(ts) {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
-export default function Sidebar({ sessions, activeId, onSelect, onCreate, onRename, onDelete }) {
+export default function Sidebar({ sessions, activeId, onSelect, onCreate, busy, onRename, onDelete }) {
   const [editingId, setEditingId] = useState(null);
   const [editValue, setEditValue] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -26,81 +27,81 @@ export default function Sidebar({ sessions, activeId, onSelect, onCreate, onRena
   };
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label="Your trips">
       <div className="sidebar-brand">
-        <PlaneIcon className="brand-icon" />
+        <PlaneIcon width={20} height={20} />
         <span>Wayfarer</span>
+        <ThemeToggle />
       </div>
 
-      <button className="new-trip-btn" onClick={onCreate}>
-        <PlusIcon width={16} height={16} />
+      <button className="pill" onClick={onCreate} disabled={busy}>
+        <PlusIcon width={16} height={16} aria-hidden="true" />
         New trip
       </button>
 
-      <div className="trip-list">
-        {sessions.length === 0 && <p className="trip-list-empty">No trips yet — start one above.</p>}
+      <ul className="trip-list">
+        {sessions.length === 0 && <li className="trip-empty">Your trips haven't loaded yet.</li>}
         {sessions.map((s) => (
-          <div key={s.id} className={`trip-stub ${s.id === activeId ? "active" : ""}`} onClick={() => onSelect(s.id)}>
-            <div className="trip-stub-notch" />
+          <li key={s.id} className={`trip${s.id === activeId ? " active" : ""}`}>
             {editingId === s.id ? (
               <input
                 autoFocus
-                className="trip-rename-input"
+                aria-label="Trip name"
+                maxLength={200}
                 value={editValue}
                 onChange={(e) => setEditValue(e.target.value)}
                 onBlur={commitEdit}
-                onKeyDown={(e) => e.key === "Enter" && commitEdit()}
-                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitEdit();
+                  if (e.key === "Escape") setEditingId(null);
+                }}
               />
             ) : confirmDeleteId === s.id ? (
-              <div className="trip-stub-confirm" onClick={(e) => e.stopPropagation()}>
+              <div className="trip-confirm">
                 <span>Delete this trip?</span>
                 <button
-                  className="confirm-yes"
+                  className="pill danger"
                   onClick={() => {
                     onDelete(s.id);
                     setConfirmDeleteId(null);
                   }}
                 >
-                  Yes
+                  Delete
                 </button>
-                <button className="confirm-no" onClick={() => setConfirmDeleteId(null)}>
-                  No
-                </button>
+                <button className="pill" autoFocus onClick={() => setConfirmDeleteId(null)}>Keep</button>
               </div>
             ) : (
-              <div className="trip-stub-body">
-                <span className="trip-title">{s.title}</span>
-                <span className="trip-time">{relativeTime(s.updated_at)}</span>
-              </div>
-            )}
-            {confirmDeleteId !== s.id && (
-              <div className="trip-stub-actions">
+              <>
                 <button
-                  title="Rename"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    startEdit(s);
-                  }}
+                  className="trip-open"
+                  onClick={() => onSelect(s.id)}
+                  aria-current={s.id === activeId || undefined}
+                  disabled={busy && s.id !== activeId}
                 >
-                  <PencilIcon width={13} height={13} />
+                  <span className="trip-title">{s.title}</span>
+                  <span className="trip-time">{relativeTime(s.updated_at)}</span>
                 </button>
-                <button
-                  title="Delete"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setConfirmDeleteId(s.id);
-                  }}
-                >
-                  <TrashIcon width={13} height={13} />
-                </button>
-              </div>
+                <span className="trip-actions">
+                  <button className="icon-btn" aria-label={`Rename ${s.title}`} title="Rename" onClick={() => startEdit(s)}>
+                    <PencilIcon width={14} height={14} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    aria-label={`Delete ${s.title}`}
+                    title="Delete"
+                    disabled={busy && s.id === activeId}
+                    onClick={() => setConfirmDeleteId(s.id)}
+                  >
+                    <TrashIcon width={14} height={14} />
+                  </button>
+                </span>
+              </>
             )}
-          </div>
+          </li>
         ))}
-      </div>
+      </ul>
 
-      <div className="sidebar-footer">Single-trip planning, saved locally in SQLite.</div>
+      <p className="sidebar-footer">{import.meta.env.DEV ? "Trips are saved on this computer." : "Trips are shared with everyone who can open this app."}</p>
     </aside>
   );
 }

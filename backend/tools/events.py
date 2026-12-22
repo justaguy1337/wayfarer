@@ -6,7 +6,7 @@ async def search_events(location: str, start_date: str, end_date: str, category:
     try:
         raw = await web_search(query, 8)
     except Exception as exc:
-        return {"error": f"Web search failed: {exc}"}
+        return {"error": f"Web search was unavailable ({type(exc).__name__})"}
 
     events = [
         {"title": r.get("title"), "summary": r.get("body"), "source_url": r.get("href")}

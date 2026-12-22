@@ -1,0 +1,59 @@
+.login {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: 24px 18px;
+  background: var(--stage);
+}
+
+.login-card {
+  display: grid;
+  width: min(100%, 380px);
+  padding: 32px 28px 28px;
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.login-card h1 {
+  font-size: 28px;
+  letter-spacing: -0.03em;
+}
+
+.login-card > p {
+  margin: 8px 0 24px;
+  color: var(--ink-2);
+}
+
+.login-card label {
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+
+.login-card input {
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 16px;
+}
+
+.login-card .login-error {
+  margin: 8px 0 0;
+  color: var(--danger);
+}
+
+.login-card button {
+  height: 44px;
+  margin-top: 18px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--button);
+  color: var(--on-button);
+  font-weight: 500;
+  transition: background 0.18s;
+}
+
+.login-card button:hover:not(:disabled) {
+  background: var(--button-hover);
+}

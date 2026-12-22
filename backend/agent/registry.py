@@ -1,12 +1,14 @@
 import inspect
+import logging
 
 from tools.budget import calculate_budget
 from tools.currency import convert_currency
 from tools.events import search_events
 from tools.flights import search_flights
 from tools.hotels import search_hotels
-from tools.modifier import modify_itinerary
+from tools.modifier import modify_itinerary, rename_places
 from tools.optimizer import optimize_itinerary
+from tools.http_client import ServiceError
 from tools.places import get_place_details, search_nearby, search_places
 from tools.routing import calculate_route, calculate_route_matrix
 from tools.travel_requirements import get_travel_requirements
@@ -29,10 +31,10 @@ TOOL_FUNCTIONS = {
     "optimize_itinerary": optimize_itinerary,
     "validate_itinerary": validate_itinerary,
     "modify_itinerary": modify_itinerary,
+    "rename_places": rename_places,
 }
 
-# Tools whose result should be persisted as the session's current itinerary snapshot.
-ITINERARY_PRODUCING_TOOLS = {"optimize_itinerary", "modify_itinerary"}
+ITINERARY_PRODUCING_TOOLS = {"optimize_itinerary", "modify_itinerary", "rename_places"}
 
 
 async def call_tool(name: str, arguments: dict):
@@ -40,18 +42,26 @@ async def call_tool(name: str, arguments: dict):
     if func is None:
         return {"error": f"Unknown tool '{name}'"}
     try:
+        inspect.signature(func).bind(**arguments)
+    except TypeError as exc:
+        return {"error": f"Invalid arguments for {name}: {exc}"}
+    try:
         if inspect.iscoroutinefunction(func):
             return await func(**arguments)
         return func(**arguments)
-    except TypeError as exc:
-        return {"error": f"Invalid arguments for {name}: {exc}"}
+    except ServiceError as exc:
+        return {"error": str(exc)}
+    except ValueError as exc:
+        return {"error": f"{name} got invalid input: {exc}"}
     except Exception as exc:
-        return {"error": f"{name} failed: {exc}"}
+        # Raw text can include a request address, and some addresses contain an API key.
+        logging.warning("%s failed: %s", name, type(exc).__name__)
+        return {"error": f"{name} failed unexpectedly. Check the format of the input, or continue without it."}
 
 
 def extract_itinerary(tool_name: str, result: dict) -> dict | None:
     if tool_name == "optimize_itinerary" and isinstance(result, dict) and "days" in result:
         return result
-    if tool_name == "modify_itinerary" and isinstance(result, dict) and "itinerary" in result:
+    if tool_name in ("modify_itinerary", "rename_places") and isinstance(result, dict) and "itinerary" in result:
         return result["itinerary"]
     return None

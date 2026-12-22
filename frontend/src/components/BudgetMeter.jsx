@@ -1,65 +1,54 @@
-import "./BudgetMeter.css";
-import { formatMoney } from "../formatMoney";
+import { formatMoney, usesTestPrice } from "../formatMoney";
 
-const CATEGORY_LABELS = {
-  flights: "Flights",
-  hotels: "Hotels",
-  food: "Food",
-  transport: "Transport",
-  activities: "Activities",
-  miscellaneous: "Misc",
+const CATEGORIES = {
+  flights: { label: "Flights", color: "var(--flights)" },
+  hotels: { label: "Hotels", color: "var(--hotels)" },
+  food: { label: "Food", color: "var(--food)" },
+  transport: { label: "Transport", color: "var(--transport)" },
+  activities: { label: "Activities", color: "var(--activities)" },
+  miscellaneous: { label: "Misc", color: "var(--misc)" },
 };
 
-const CATEGORY_COLORS = {
-  flights: "#e8a33d",
-  hotels: "#4fbdb0",
-  food: "#d9737c",
-  transport: "#7c9fd9",
-  activities: "#c7a3e8",
-  miscellaneous: "#5c6480",
-};
-
-export default function BudgetMeter({ budget }) {
+export default function BudgetMeter({ budget, flights = [], hotels = [] }) {
   const { breakdown, total_spend, total_budget, over_budget, percent_used } = budget;
   const fmt = (amount) => formatMoney(amount, budget.currency || "INR");
   const entries = Object.entries(breakdown).filter(([, v]) => v > 0);
-  const max = total_budget || total_spend || 1;
+  const testPrices = Object.entries({ flights, hotels })
+    .filter(([key, items]) => usesTestPrice(breakdown[key], items))
+    .map(([key]) => key);
+  const max = Math.max(total_budget || 0, total_spend) || 1;
 
   return (
-    <div className="budget-card">
-      <div className="budget-header">
-        <span className="budget-title">Budget</span>
-        <span className={`budget-total ${over_budget ? "over" : ""}`}>
-          {fmt(total_spend)}
-          {total_budget ? ` / ${fmt(total_budget)}` : ""}
-        </span>
+    <section className="card">
+      <div className="card-head">
+        <h2>Budget</h2>
+        {total_budget > 0 && <span className="muted">of {fmt(total_budget)}</span>}
+      </div>
+      <div className="card-head">
+        <span className="amount">{fmt(total_spend)}</span>
+        {percent_used != null && <span className={`tag${over_budget ? " danger" : ""}`}>{percent_used}% used</span>}
       </div>
 
-      <div className="budget-bar">
+      <div className="budget-bar" aria-hidden="true">
         {entries.map(([key, value]) => (
-          <div
-            key={key}
-            className="budget-bar-segment"
-            style={{ width: `${Math.min((value / max) * 100, 100)}%`, background: CATEGORY_COLORS[key] }}
-            title={`${CATEGORY_LABELS[key]}: ${fmt(value)}`}
-          />
+          <span key={key} style={{ width: `${(value / max) * 100}%`, background: CATEGORIES[key]?.color }} />
         ))}
       </div>
 
-      {over_budget && (
-        <p className="budget-warning">Over budget by {fmt(Math.abs(budget.difference))} — worth trimming something.</p>
-      )}
-      {!over_budget && percent_used != null && <p className="budget-note">{percent_used}% of budget used</p>}
-
-      <div className="budget-legend">
+      <ul className="budget-lines">
         {entries.map(([key, value]) => (
-          <div className="legend-item" key={key}>
-            <span className="legend-dot" style={{ background: CATEGORY_COLORS[key] }} />
-            <span className="legend-label">{CATEGORY_LABELS[key]}</span>
-            <span className="legend-value">{fmt(value)}</span>
-          </div>
+          <li key={key}>
+            <i style={{ background: CATEGORIES[key]?.color }} />
+            {CATEGORIES[key]?.label ?? key}
+            {budget.estimated?.includes(key) && <span className="tag warn">Estimated</span>}
+            {testPrices.includes(key) && <span className="tag warn">Test price</span>}
+            <b>{fmt(value)}</b>
+          </li>
         ))}
-      </div>
-    </div>
+      </ul>
+
+      {over_budget && <p className="card-note over">Over budget by {fmt(Math.abs(budget.difference))}. Ask me what to trim.</p>}
+      {testPrices.length > 0 && <p className="card-note">Includes test prices, so the real total will differ.</p>}
+    </section>
   );
 }

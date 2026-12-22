@@ -1,0 +1,471 @@
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 26px 28px 40px;
+  overflow-y: auto;
+  background: radial-gradient(70% 420px at 80% 0, var(--glow), transparent);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.plan > * {
+  flex: none;
+}
+
+.plan-head {
+  scroll-margin-top: 26px;
+}
+
+.plan-head h1 {
+  font-size: 40px;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+.plan-head h1 span {
+  color: var(--muted);
+}
+
+.plan-head p {
+  margin-top: 6px;
+  color: var(--ink-2);
+}
+
+.stage {
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--stage);
+}
+
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  height: 440px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.day-detail {
+  padding: 20px 22px;
+  overflow-y: auto;
+}
+
+.day-detail h2 {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+.day-date {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.day-weather {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.day-note {
+  padding: 14px 0;
+  color: var(--ink-2);
+}
+
+.day-strip {
+  scroll-behavior: smooth;
+  display: flex;
+  gap: 6px;
+  margin: 14px -4px -4px;
+  padding: 4px;
+  overflow-x: auto;
+  position: relative;
+  scrollbar-width: none;
+}
+
+.day-strip button {
+  flex: 1 0 48px;
+  max-width: 84px;
+  padding: 7px 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.6);
+  color: #231f23;
+  font: 500 16px/1.2 var(--display);
+  transition: background 0.18s;
+}
+
+.day-strip button:hover {
+  background: #fff;
+}
+
+.day-strip button[aria-pressed="true"] {
+  background: #231f23;
+  color: #fff;
+}
+
+.day-strip button:focus-visible {
+  outline-color: #231f23;
+}
+
+.day-strip small {
+  display: block;
+  font: 400 12px/1.4 var(--body);
+}
+
+.plan-empty {
+  justify-content: center;
+}
+
+.stage-note {
+  max-width: 440px;
+  margin: 72px auto;
+  padding: 28px 30px;
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.stage-note h2 {
+  margin-bottom: 8px;
+  font-size: 24px;
+  letter-spacing: -0.025em;
+}
+
+.stage-note p {
+  color: var(--ink-2);
+}
+
+.plan-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.plan-stack {
+  display: grid;
+  gap: 16px;
+}
+
+.card {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.card h2,
+.card > summary {
+  font: 500 17px/1.35 var(--display);
+  letter-spacing: -0.015em;
+}
+
+.card > summary {
+  cursor: pointer;
+}
+
+.card-head,
+.card-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+
+.card-foot {
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.muted,
+.card-meta,
+.card-note {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.card-meta {
+  margin-top: 6px;
+}
+
+.card-meta span {
+  display: block;
+}
+
+.card-note {
+  margin-top: 10px;
+}
+
+.card-note.over {
+  color: var(--danger);
+}
+
+.tag.danger {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.amount {
+  font: 500 26px/1.3 var(--display);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  margin: 12px 0 10px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--fill);
+}
+
+.budget-lines,
+.options,
+.notices,
+.every-day {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.budget-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+  padding: 7px 0;
+}
+
+.budget-lines i,
+.spend-key i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.budget-lines b {
+  margin-left: auto;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.spend-chart {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  height: 150px;
+  margin: 28px 0 12px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.spend-bar {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 1px;
+  height: 100%;
+}
+
+.spend-bar span:first-child {
+  border-radius: 4px 4px 0 0;
+}
+
+.spend-bar span {
+  transition: opacity 0.18s;
+}
+
+.spend-chart:hover .spend-bar:not(.active) span {
+  opacity: 0.45;
+}
+
+.spend-ceiling {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: 1px dashed var(--muted);
+  pointer-events: none;
+}
+
+.spend-ceiling span {
+  position: absolute;
+  bottom: 2px;
+  left: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.spend-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.spend-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.options {
+  margin-top: 6px;
+}
+
+.options li + li,
+.every-day li + li {
+  border-top: 1px solid var(--line);
+}
+
+.option {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.option > span {
+  min-width: 0;
+}
+
+a.option:hover .option-title {
+  text-decoration: underline;
+}
+
+.option-title {
+  display: block;
+  font-weight: 500;
+}
+
+.option-meta {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.option-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.notices {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.notices li {
+  display: flex;
+  gap: 10px;
+}
+
+.notices li > span {
+  min-width: 0;
+}
+
+.notices svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--warn);
+}
+
+.every-day {
+  margin: 6px -10px -8px;
+}
+
+.every-day button {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) auto;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+  transition: background 0.18s;
+}
+
+.every-day button:hover {
+  background: var(--hover);
+}
+
+.every-day-date {
+  color: var(--muted);
+}
+
+.every-day [aria-current] .every-day-date {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.every-day-warning {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  gap: 5px;
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.unscheduled,
+.trip-summary {
+  margin-top: 8px;
+  max-width: 75ch;
+  color: var(--ink-2);
+}
+
+@container (max-width: 640px) {
+  .plan-cols,
+  .board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .board {
+    grid-template-rows: 260px auto;
+    height: auto;
+  }
+
+  .plan-head h1 {
+    font-size: 34px;
+  }
+
+  .stage {
+    padding: 12px;
+  }
+
+  .stage-note {
+    margin: 32px auto;
+    padding: 22px;
+  }
+
+  .every-day button {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+  }
+
+  .every-day-date {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .plan {
+    padding: 22px 14px 32px;
+  }
+}

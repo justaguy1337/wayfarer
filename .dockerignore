@@ -1,0 +1,12 @@
+# Only the app itself. Keys and saved trips must never end up in the image.
+*
+!backend
+!frontend
+**/*.env
+**/.env*
+**/*.db*
+**/*.sqlite*
+**/__pycache__
+**/node_modules
+backend/tests
+frontend/dist

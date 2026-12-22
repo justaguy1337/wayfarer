@@ -8,9 +8,10 @@ TOOLS = [
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "Free-text description of what to look for, e.g. 'anime attractions' or 'ramen restaurants'."},
-                    "location": {"type": "string", "description": "City or area name, e.g. 'Tokyo'."},
+                    "location": {"type": "string", "description": "One city, town or small region, e.g. 'Tokyo', 'New York City' or 'Goa'. For a country, a large state or a big island such as Bali, search its main towns or areas one at a time, e.g. 'Ubud, Bali'."},
                     "max_results": {"type": "integer", "default": 20},
-                    "category": {"type": "string", "description": "Optional category hint: anime, food, nature, museum, attraction, shopping, restaurant."},
+                    "category": {"type": "string", "description": "Optional category hint: anime, food, nature, museum, attraction, shopping, restaurant, temple, hiking, bar, nightlife, beach, zoo, market, art, castle, theme park."},
+                    "language": {"type": "string", "description": "Two-letter code of the language the user writes in, e.g. 'en'."},
                 },
                 "required": ["query", "location"],
             },
@@ -23,7 +24,10 @@ TOOLS = [
             "description": "Get opening hours, website, contact info and other details for one specific place. Only call this for places you've shortlisted, not every search result.",
             "parameters": {
                 "type": "object",
-                "properties": {"place_id": {"type": "string"}},
+                "properties": {
+                    "place_id": {"type": "string"},
+                    "language": {"type": "string", "description": "Two-letter code of the language the user writes in, e.g. 'en'."},
+                },
                 "required": ["place_id"],
             },
         },
@@ -38,8 +42,9 @@ TOOLS = [
                 "properties": {
                     "latitude": {"type": "number"},
                     "longitude": {"type": "number"},
-                    "category": {"type": "string", "description": "anime, food, nature, museum, attraction, shopping, restaurant"},
+                    "category": {"type": "string", "description": "anime, food, nature, museum, attraction, shopping, restaurant, temple, hiking, bar, nightlife, beach, zoo, market, art, castle, theme park"},
                     "radius": {"type": "integer", "default": 1000, "description": "Search radius in meters."},
+                    "language": {"type": "string", "description": "Two-letter code of the language the user writes in, e.g. 'en'."},
                 },
                 "required": ["latitude", "longitude"],
             },
@@ -114,7 +119,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "search_hotels",
-            "description": "Search real hotel rates near a location via LiteAPI, sorted cheapest first. Sandbox pricing (test data), not confirmed bookable rates.",
+            "description": "Search real hotel rates near a location via LiteAPI, sorted cheapest first. Results with live_mode false are test data.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -202,7 +207,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "optimize_itinerary",
-            "description": "Deterministically build a day-by-day schedule from a list of candidate places, respecting trip dates, pace, and weather. Call this once you've gathered enough places for the whole trip.",
+            "description": "Deterministically build a day-by-day schedule from a list of candidate places, respecting trip dates, flight times, pace, distances, opening hours, and weather. Call this once you've gathered enough places for the whole trip.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -221,6 +226,7 @@ TOOLS = [
                                 "lon": {"type": "number"},
                                 "category": {"type": "string"},
                                 "address": {"type": "string"},
+                                "opening_hours": {"type": "string", "description": "Copied unchanged from the search result, if present."},
                             },
                             "required": ["name"],
                         },
@@ -240,8 +246,10 @@ TOOLS = [
                     },
                     "flight": {
                         "type": "object",
-                        "description": "The single best flight offer you chose from search_flights, shown to the user in the itinerary UI. Include airline/carrier, price, currency, departure/arrival times, and stops.",
+                        "description": "The single best flight offer you chose from search_flights, shown to the user in the itinerary UI. Include its id, airline/carrier, price, currency, departure/arrival times, and stops.",
                     },
+                    "landing_time": {"type": "string", "description": "Only if the user stated it: local date and time they land at the destination, e.g. 2027-01-10T18:00."},
+                    "return_departure_time": {"type": "string", "description": "Only if the user stated it: local date and time their return flight leaves, e.g. 2027-01-15T10:50."},
                     "hotel": {
                         "type": "object",
                         "description": "The single best hotel you chose from search_hotels, shown to the user in the itinerary UI. Include name, price/rate, and address.",
@@ -255,7 +263,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "validate_itinerary",
-            "description": "Check a generated itinerary for time overlaps, excessive activity counts, weather conflicts, and budget overruns. Always call this after optimize_itinerary or modify_itinerary.",
+            "description": "Check a generated itinerary for time overlaps, excessive activity counts, flight conflicts, closed places, weather conflicts, and budget overruns. Always call this after optimize_itinerary or modify_itinerary.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -279,10 +287,34 @@ TOOLS = [
                     "remove_activity_name": {"type": "string", "description": "Name (or substring) of the activity to remove."},
                     "add_activity": {
                         "type": "object",
-                        "description": "New activity to insert, with name/category/lat/lon/address/start_time/end_time.",
+                        "description": "New activity to insert, with name/category/lat/lon/address/opening_hours/start_time/end_time.",
                     },
                 },
                 "required": ["itinerary", "day_number"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rename_places",
+            "description": "Rename places in the saved itinerary, e.g. to translate them. Send every name to change in one call.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "names": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "old": {"type": "string", "description": "The name exactly as the itinerary has it."},
+                                "new": {"type": "string"},
+                            },
+                            "required": ["old", "new"],
+                        },
+                    },
+                },
+                "required": ["names"],
             },
         },
     },
@@ -290,8 +322,7 @@ TOOLS = [
 
 
 def _strip_unsupported_schema_keys(schema):
-    """Gemini's function-parameter schema is a stricter subset of JSON Schema than OpenAI's —
-    notably it rejects 'additionalProperties'. Strip anything it doesn't understand."""
+    """Gemini rejects 'additionalProperties', which OpenAI's format allows."""
     if isinstance(schema, dict):
         return {k: _strip_unsupported_schema_keys(v) for k, v in schema.items() if k != "additionalProperties"}
     if isinstance(schema, list):
@@ -313,7 +344,6 @@ def to_gemini_tool():
     return types.Tool(function_declarations=declarations)
 
 
-# Friendly, human-readable progress labels streamed to the frontend while a tool is running.
 TOOL_PROGRESS_LABELS = {
     "search_places": "Finding places in {location}…",
     "get_place_details": "Checking place details…",
@@ -330,6 +360,7 @@ TOOL_PROGRESS_LABELS = {
     "optimize_itinerary": "Building the itinerary…",
     "validate_itinerary": "Checking the itinerary…",
     "modify_itinerary": "Updating your itinerary…",
+    "rename_places": "Renaming places…",
 }
 
 

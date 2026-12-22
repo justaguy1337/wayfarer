@@ -7,10 +7,19 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Stack+Sans+Text:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <title>Wayfarer — AI Travel Planner</title>
+    <script>
+      // Runs before the page is drawn, so it never flashes in the wrong theme.
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem("wayfarer-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      } catch {
+        document.documentElement.dataset.theme = "light";
+      }
+    </script>
+    <title>Wayfarer: AI travel planner</title>
   </head>
   <body>
     <div id="root"></div>

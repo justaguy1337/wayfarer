@@ -57,12 +57,37 @@ npm run dev
 
 Open [Wayfarer](http://localhost:5173). If you changed the backend `PORT`, set `VITE_API_BASE` in `frontend/.env` to match, for example `VITE_API_BASE=http://127.0.0.1:8002`. Restart the relevant server after editing an environment file.
 
+### Tests
+
+From `backend/`, run the backend tests.
+
+```powershell
+python -m unittest discover -s tests -t .
+```
+
+## Put it online as a private demo
+
+The [`Dockerfile`](Dockerfile) packages the page and the backend as one app behind a shared password. Everyone who signs in sees the same trips, so share the password only with people you trust. [`render.yaml`](render.yaml) sets it up on Render, which needs a paid plan because the free one can't keep files.
+
+1. Push the project to GitHub.
+2. In Render, choose **New > Blueprint** and pick the repository and branch.
+3. Fill in the values it asks for. Use a new password of at least 12 characters for `APP_PASSWORD`, set `LLM_PROVIDER`, and copy the API keys you use from `backend/backend.env`. Leave the rest blank. If `backend.env` also sets a model name, add it under **Environment**.
+4. Open the address Render gives you and sign in.
+
+Any other host works if it runs Docker, provides HTTPS and keeps `/data` on a persistent disk. Run a single copy of the app.
+
+- The online copy stops after 100 messages a day in total. Change `DAILY_MESSAGE_LIMIT` to adjust it.
+- The first message of each day saves a backup to `/data/backups`, and the last seven are kept. They're on the same disk, so also use your host's disk snapshots.
+- Changing `APP_PASSWORD` signs everyone out.
+
 ## How trip planning works
 
 - The [agent loop](backend/agent/orchestrator.py) supports Gemini, OpenRouter, and NVIDIA Direct (via [chat completions](backend/agent/chat_completions.py)), runs Python tools requested by the model, and streams grouped research progress and itinerary updates to React.
 - New `"New trip"` sessions are automatically titled from the user's destination prompt, and follow-up messages for a different destination prompt you to start a new trip or continue in the current one.
 - Travel tools fetch places, routes, weather, events, visa leads, flights, and hotels, and convert flight prices to the requested currency when an exchange rate is available.
 - The planner checks coverage before saving an itinerary. Unplanned dates trigger a repair pass (or are rejected without saving if still incomplete), while requested rest days are allowed.
-- SQLite stores trips, messages, itineraries, and budgets in `backend/travel_agent.db` by default. Wayfarer is designed for single-user local use.
+- Schedules start 90 minutes after landing and end 3 hours before the return flight. Nearby places share a day, with gaps estimated from straight-line distance, and places that look closed are flagged when opening hours are available. Flight times you type in the chat override the ones found by search, and the plan says so when flight times are unknown.
+- If a lookup fails, planning continues and the itinerary lists what needs checking.
+- SQLite stores trips, messages, itineraries, and budgets in `backend/travel_agent.db` by default. Trips aren't separated by user, so an online copy is for one person or a trusted group.
 
 For architecture details, tool internals, SSE events, and design notes, see [`detailed_readme.md`](detailed_readme.md).

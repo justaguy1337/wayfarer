@@ -8,7 +8,7 @@ each piece of behavior — for whoever picks this codebase up next, including fu
 
 ## 1. What this is
 
-Wayfarer is a single-user, no-auth AI travel planner. A FastAPI backend runs an agentic loop
+Wayfarer is an AI travel planner for one person, or a trusted group sharing one password online. A FastAPI backend runs an agentic loop
 against Google Gemini, OpenRouter, or NVIDIA Direct, calling 15 tools (real provider APIs +
 deterministic internal logic) to research and build a day-by-day itinerary. A React/Vite frontend
 shows the agent's research happening live (streamed tool-by-tool over SSE) and renders the
@@ -64,10 +64,10 @@ FastAPI backend (main.py)
 | LLM | Gemini (`gemini-3.5-flash-lite`), OpenRouter (`particle-ai/particle-1:free`), or NVIDIA Direct (`nvidia/nemotron-3-ultra-550b-a55b`) | Gemini gives a 1M-token context window (moved off Groq, see §8.3); OpenRouter and NVIDIA Direct run via OpenAI-compatible Chat Completions (`agent/chat_completions.py`) |
 | Frontend | React + Vite | fast dev loop, no framework overhead needed for a single-page app |
 | Storage | SQLite (stdlib `sqlite3`, no ORM) | single-user, zero-ops, file-based |
-| Map | Leaflet + OpenStreetMap tiles | free, no API key |
+| Map | MapLibre + OpenFreeMap (OpenStreetMap data) | free, no API key; labels follow the browser's language |
 | Charts | Hand-rolled inline SVG (`BudgetTrendChart.jsx`) | small enough not to need a charting library |
 
-No MCP servers, no message queue, no auth layer — deliberately, given the single-user scope (see
+No MCP servers, no message queue, no user accounts — deliberately, given the single-user scope (see
 §8.1).
 
 ---
@@ -76,7 +76,8 @@ No MCP servers, no message queue, no auth layer — deliberately, given the sing
 
 ```
 backend/
-  main.py                  FastAPI app, CORS, router mounting
+  main.py                  FastAPI app, CORS, routers, and the built web page
+  auth.py                  Shared-password login for an online copy
   config.py                Settings (env vars), loaded once at import
   database.py              All SQLite access — schema, migrations, CRUD
   models.py                Pydantic request bodies
@@ -89,7 +90,7 @@ backend/
     registry.py              Dispatches a tool name/args to the actual Python function
   tools/                     One module per capability — see §5.6
   routers/
-    chat.py                  POST /api/chat/stream (SSE)
+    chat.py                  POST /api/chat/stream, GET /api/chat/{id}/stream (SSE)
     trips.py                 Session CRUD
 
 frontend/
@@ -108,10 +109,27 @@ frontend/
 
 ### 5.1 `main.py`
 
-Minimal: creates the FastAPI app, adds `CORSMiddleware` with `allow_origins=["*"]` /
-`allow_credentials=False` (wide open — this is a local single-user app, and we hit enough
-CORS/port friction during development that a strict allowlist wasn't worth it), calls
-`database.init_db()` on startup, and mounts the two routers. Also has a `if __name__ ==
+Creates the FastAPI app, checks the login settings and calls `database.init_db()` on startup, and
+mounts the routers, then the built page from `frontend/dist` if there is one. CORS only allows pages
+on `localhost` or `127.0.0.1`, for the development server; online, the page and API share one address.
+
+`auth.py` is off unless `APP_PASSWORD` is set. Signing in sets an HttpOnly, SameSite=Strict cookie
+that lasts seven days and is signed with a key derived from the password, so nothing is stored and a
+new password signs everyone out. Every trip and chat address needs it. Twenty wrong passwords in 15
+minutes pause new sign-ins for everyone, without affecting people already signed in.
+
+`routers/chat.py` allows one reply at a time per trip and three overall, and counts messages against
+`DAILY_MESSAGE_LIMIT` in the `usage` table, so deleting trips doesn't reset the count. It sends a
+comment every 15 seconds while the AI is quiet, so hosts don't close the connection.
+
+Each reply runs in its own task (`Run`), separate from the page's connection, so refreshing or losing
+signal doesn't stop it. `GET /api/chat/{id}/stream` rejoins it and repeats its events from the start, and
+`GET /api/sessions/{id}` returns the message being answered as `running`. The page remembers the trip it
+is waiting on in `sessionStorage`, so a refresh returns there while a new tab starts on a new trip.
+Replies stop after 15 minutes, when their trip is deleted, or if the backend restarts. After a restart,
+the page offers to try the message again.
+
+Also has a `if __name__ ==
 "__main__"` block so `python main.py` reads `HOST`/`PORT` from `backend.env` and runs with
 `reload=True` — added specifically so the frontend's `VITE_API_BASE` and the backend's actual
 port can never drift apart (see §9 for the saga that motivated this).
@@ -142,10 +160,12 @@ non-empty and `gemini` otherwise (`nvidia` can be chosen explicitly).
 | `DUFFEL_API_KEY` | `tools/flights.py`, `tools/duffel_client.py` | app.duffel.com/join (instant, free test mode) |
 | `LITEAPI_KEY` | `tools/hotels.py` | liteapi.travel (instant, free sandbox) |
 | `HOST` / `PORT` | `main.py` | — |
-| `DATABASE_PATH` | `database.py` | — (defaults to `backend/travel_agent.db`) |
+| `DATABASE_PATH` | `database.py` | — (defaults to `backend/travel_agent.db`; a relative path counts from `backend/`) |
+| `APP_PASSWORD`, `REQUIRE_LOGIN` | `auth.py` | — (online copies only) |
+| `DAILY_MESSAGE_LIMIT`, `BACKUP_DIR` | `database.py` | — (off unless set) |
 
 No key needed for currency (`tools/currency.py`, hits Frankfurter directly) or web search
-(`tools/events.py`, `tools/travel_requirements.py`, via `duckduckgo-search`).
+(`tools/events.py`, `tools/travel_requirements.py`, via `ddgs`, which is retried once because it sometimes returns nothing).
 
 ### 5.3 `database.py` and schema
 
@@ -201,10 +221,11 @@ Step by step:
    codes/symbols/names and appends the display/budget currency to `SYSTEM_PROMPT`.
 
 3. **Missing-essentials gate** (only if there's no itinerary yet, and not forced):
-   `_missing_essentials()` checks the running `trip_summary` plus the new message for the
+   `_missing_essentials()` checks the last eight chat messages for the
    blocking essentials — origin, budget, dates/duration. If any are missing, the turn **never
    calls a single tool**: it saves the classifier's own clarifying question directly as the
-   assistant's reply and returns. See §8.2 for why this is a hard gate rather than a prompt
+   assistant's reply and returns. The question is written for that trip in the same call, using
+   today's date and the coming weekends, and this turn makes no summary call. See §8.2 for why this is a hard gate rather than a prompt
    instruction.
 
 4. **Build the `contents` list** from the session's full message history
@@ -244,8 +265,8 @@ Step by step:
 6. **Rolling trip summary**: after every final response (success or forced wrap-up),
    `_update_trip_summary()` makes one more model call to fold the new exchange into a ~200-word
    running summary, saved to `sessions.trip_summary`. This summary is prepended to the system
-   instruction on the *next* turn, and is what the missing-essentials/new-trip checks read instead
-   of re-deriving state from scratch each time. It's also shown verbatim in `TripDashboard.jsx`.
+   instruction on the *next* turn, and is what the new-trip check reads instead
+   of re-deriving state from scratch each time. The first summary covers every earlier user message. It's also shown under "Trip summary" at the end of `Plan.jsx`.
 
 ### 5.5 `agent/tool_schemas.py` and `agent/registry.py`
 
@@ -264,27 +285,41 @@ itinerary payload worth persisting.
 
 | Tool | Module | Provider | Notes |
 |---|---|---|---|
-| `search_places`, `search_nearby` | `places.py` | Geoapify | Results are deliberately slim (`_slim_feature`) — only `place_id`, `name`, one `category`, truncated `address`, `lat`/`lon`, `distance_m`. `place_id` is never altered (needed verbatim downstream). |
+| `search_places`, `search_nearby` | `places.py` | Geoapify | Results are deliberately slim (`_slim_feature`) — only `place_id`, `name`, one `category` (mapped to the app's own labels by `_label`), `opening_hours`, truncated `address`, `lat`/`lon`, `distance_m`. `place_id` is never altered (needed verbatim downstream). In a city or region, `search_places` fetches 100 sights inside its boundary and lists the best known first, judged by how many languages the map has the name in (`_fame`). That uses about five of Geoapify's daily credits, or ten for small towns, which are topped up from 15 km around. Food, shops and nightlife stay nearest first. |
 | `get_place_details` | `places.py` | Geoapify | Full detail (hours, website, contact) — only called for shortlisted places. |
-| `calculate_route`, `calculate_route_matrix` | `routing.py` | TomTom | No public-transit mode in TomTom; approximated with car/pedestrian. |
+| `calculate_route`, `calculate_route_matrix` | `routing.py` | TomTom | No public-transit mode in TomTom; approximated with car/pedestrian. Falls back to straight-line estimates (`estimated: True`) when TomTom fails. |
 | `get_weather` | `weather.py` | OpenWeather | Free tier only forecasts ~5 days out; further out, returns a note instead of fabricated data. |
-| `search_flights` | `flights.py` | Duffel | Test-mode key → sandbox pricing on "Duffel Airways," not real bookable fares. Converts offer prices to the requested `currency` (`convert_flight_prices`) when exchange rates are available, preserving `original_price`/`original_currency`, and attaches a constructed Google Flights `redirect_url`. |
+| `search_flights` | `flights.py` | Duffel | Each offer has `live_mode`. With a test key it is `false`, the UI labels the fare "Test data", and the invented airline Duffel Airways (`ZZ`) is left out. Converts offer prices to the requested `currency` (`convert_flight_prices`) when exchange rates are available, preserving `original_price`/`original_currency`, and attaches a constructed Google Flights `redirect_url`. |
 | `search_hotels` | `hotels.py` | LiteAPI | Geocodes the location (`tools/geocode.py`), searches `/v3.0/hotels/rates`, matches the `hotels[]` static-content array to the `data[]` rates array by `hotelId`, takes the cheapest rate per hotel, returns top 10 cheapest-first. Sandbox key → test pricing. Also attaches a constructed Google Hotels `redirect_url`. |
 | `search_events`, `get_travel_requirements` | `events.py`, `travel_requirements.py` | DuckDuckGo (`web_search.py`, shared helper) | No key, but genuinely rate-limits under repeated use (observed firsthand, not theoretical) — handled gracefully (returns an error the agent can talk around), not a crash. |
 | `convert_currency` | `currency.py` | Frankfurter | No key (uses `api.frankfurter.dev/v2/rate`). `currency.py` also provides `preferred_currency()` to infer currency from user messages. |
 | `calculate_budget` | `budget.py` | — (internal) | Pure arithmetic; accepts optional `currency` and compares against `total_budget` if given. |
 | `optimize_itinerary` | `optimizer.py` | — (internal) | See below. |
-| `validate_itinerary` | `validator.py` | — (internal) | Runs `coverage_issues()` (missing/invalid dates, missing days, empty days unless `rest_day=True`), plus checks time overlaps, excessive gaps, activity-count vs. pace, weather conflicts, and budget overruns. |
-| `modify_itinerary` | `modifier.py` | — (internal) | Removes/adds one activity on a given day of an existing itinerary object (clearing `rest_day` if an activity is added); preserves `flight`/`hotel`/everything else untouched since it only touches `days[].activities`. |
+| `validate_itinerary` | `validator.py` | — (internal) | Runs `coverage_issues()` (missing/invalid dates, missing days, empty days unless `rest_day=True` or `travel_day=True`), plus checks time overlaps, excessive gaps, activity-count vs. pace, flight conflicts, closed places, weather conflicts, and budget overruns. |
+| `modify_itinerary` | `modifier.py` | — (internal) | Removes/adds one activity on a given day of an existing itinerary object (clearing `rest_day`/`travel_day` if an activity is added); preserves `flight`/`hotel`/everything else untouched since it only touches `days[].activities`. |
+| `rename_places` | `modifier.py` | — (internal) | Renames places in the saved itinerary when the user asks. The orchestrator supplies the itinerary, so the model only sends the old and new names. Translation doesn't depend on it: `agent/language.py` checks every plan before it is saved, and translates names written in a different alphabet from the user's latest clear message. If that fails, the plan keeps the names and says so under "Needs checking". |
 
-**`optimize_itinerary` in detail**: places are polar-sorted around their geographic centroid
-(`_polar_sort`) so consecutive places in the list tend to be near each other, then divided across
-days (skipping any explicit `rest_days`, which are recorded as `{"rest_day": True, "activities": []}`).
+**`optimize_itinerary` in detail**: each day gets a time window from the daily hours and
+`flight_limits()` (90 minutes after landing, 180 minutes before the return departure). Times the user
+typed (`landing_time`, `return_departure_time`) override the offer's, and `schedule_note` says when either is unknown. Explicit
+`rest_days` are recorded as `{"rest_day": True, "activities": []}`; days the flights leave no time for
+get `travel_day: True`, and both count as covered. If flights leave no usable day, it returns an error.
+Each day opens with the most outlying remaining place, then keeps adding the nearest one that fits
+(`_next_visit`). Open places come first; one that opens over an hour later is kept until
+nothing else is left, so bars land in the evening. If only closed places fit, the visit gets an `hours_warning`. Gaps are 10 minutes plus straight-line distance at 20 km/h.
 The per-day quota is **recomputed each day** as `min(pace_target, ceil(remaining_places / remaining_days))`
 rather than a fixed quota — this fixes a real bug where a fixed quota let Day 1 greedily consume
-most of a short place list, leaving later days thin or empty (see §9). `flight`/`hotel` are
-optional passthrough arguments the agent fills in from its own `search_flights`/`search_hotels`
-results; they're not looked up again here.
+most of a short place list, leaving later days thin or empty. `flight`/`hotel` are filled in by the
+agent from its own search results. The orchestrator restores the flight's segment times from the
+offer with the same `id` (`_restore_flight`), also for later edits and validation, because models often drop them.
+
+The rules shared with `validate_itinerary` live in `schedule_rules.py`. `is_open()` reads weekday and
+time rules such as `Tu-Su 09:30-17:00; Mo off`. Any other syntax, including public holidays, counts as
+unknown and is never flagged.
+
+**Failures**: every keyed lookup goes through `request_json()` in `http_client.py`, which retries once
+after a lost connection or 502/503/504 and raises `ServiceError` with a message that never contains the
+request address or key. `agent/notices.py` turns failed lookups into the itinerary's `notices`.
 
 ### 5.7 `routers/`
 
@@ -306,7 +341,8 @@ on read.
 
 All state lives in `App.jsx`: `sessions`, `activeId`, `messages`, `itinerary`, `budget`,
 `flightOptions`, `hotelOptions`, `tripSummary`, `pending` (the in-flight turn's activity feed +
-streaming text), `pendingConfirm` (new-trip banner state), `showDashboard`.
+streaming text), `pendingConfirm` (new-trip banner state), `view` (which
+part narrow screens show: trips, chat or plan), `planChanged` (the dot on the Plan tab).
 
 `sendToAgent(sessionId, text, force)` is the single place that calls `streamChat()` and dispatches
 every SSE event type to the right state setter (including `session_title` updates and marking
@@ -328,18 +364,24 @@ animation is purely cosmetic, done client-side to avoid an extra round trip.
 
 | Component | Purpose |
 |---|---|
-| `Sidebar` | Trip list, new/rename/delete-with-confirm |
-| `ChatPanel` | Message list (Markdown + `remarkTravelText`), empty state, new-trip confirm banner, hosts `Composer` |
-| `Composer` | The input box; placeholder text changes based on *why* it's disabled (streaming vs. awaiting confirm) |
+| `Sidebar` | Trip list, new/rename/delete-with-confirm, hosts `ThemeToggle` |
+| `ThemeToggle` | Light/dark switch. The choice is kept in `localStorage`; the first visit follows the system. `index.html` sets the theme before the page is drawn |
+| `StartScreen` | New-trip screen: large `Composer`, starter ideas, and an example day |
+| `ChatPanel` | Message list (Markdown + `remarkTravelText`), new-trip confirm banner, hosts `Composer` |
+| `Composer` | The input box; placeholder text changes based on *why* it's disabled (not loaded, streaming, awaiting confirm) |
 | `ActivityFeed` | Live status indicator while running plus a collapsible "Research activity" breakdown grouping repeated tool calls (`×N`, `In progress` / `N unavailable` / `Done`) |
-| `ItineraryPanel` | The right-hand compact view (scrolls back to top on itinerary update): map, travel summary, budget chart, budget meter, recommended options, day cards |
-| `TripDashboard` | Full-screen modal — same data, larger layout, plus the trip summary text |
-| `DayCard` | One day's schedule (boarding-pass-style time rail; shows `"Rest day"` for `rest_day` days) |
-| `TripMap` | Leaflet map, one color per day, dashed route lines between that day's stops (`animate: false` on bounds fit) |
-| `TravelSummary` | The *chosen* flight/hotel cards (from `itinerary.flight`/`itinerary.hotel`), using `flightPriceLabel()` |
-| `RecommendedOptions` | The top-5 flight/hotel *options* (from `flightOptions`/`hotelOptions`), each linking out via `redirect_url`. Takes a `layout` prop: `"column"` (stacked, used in the sidebar) or `"row"` (hotels left / flights right, used in the dashboard) |
-| `BudgetMeter` | Segmented bar breakdown by category (`formatMoney`) |
-| `BudgetTrendChart` | Line chart: cumulative spend across trip days vs. a dashed budget-ceiling reference line. Flights+hotel cost is charged to "Day 0" (pre-trip), the rest spread evenly across days. Clickable to open the dashboard (`expandable` prop turns this off inside the dashboard itself) |
+| `Plan` | The whole plan: title, `DayStage`, budget, travel cards, notices, options, every day, unscheduled places, trip summary |
+| `DayStage` | The lavender panel: map, the selected day's `Stops`, and the date strip. Rest and travel days say so |
+| `Stops` | Numbered stops with times and any opening-hours or weather warning |
+| `TripMap` | MapLibre map, loaded separately because it is large. Numbered markers and a line for the selected day, small dots for the other days. Shows a message if it can't load |
+| `TravelSummary` | The *chosen* flight/hotel cards (from `itinerary.flight`/`itinerary.hotel`), labelled "Test data" when they are not live |
+| `PlanNotices` | "Needs checking": what a failed or skipped lookup left unconfirmed |
+| `RecommendedOptions` | The top flight/hotel *options* (from `flightOptions`/`hotelOptions`), each linking out via `redirect_url` |
+| `BudgetMeter` | Total, segmented bar and category rows, with "Test price" and "Estimated" labels |
+| `BudgetTrendChart` | Stacked bars: cumulative spend by day against a dashed budget line. Flights and hotels are counted before the trip, the rest is spread evenly across days |
+
+Colours are CSS variables in `styles/global.css`: light values on `:root`, dark ones on
+`:root[data-theme="dark"]`. The board on the lavender panel stays light in both (`.on-stage`).
 
 ### 6.3 SSE event → UI mapping
 
@@ -367,14 +409,14 @@ copy `backend/backend.env.example` to `backend/backend.env` and fill in your key
 
 ## 8. Design decisions worth knowing about
 
-### 8.1 Why no MCP, no auth, no separate DB server
+### 8.1 Why no MCP, no user accounts, no separate DB server
 
 The original architecture sketch for this project called for standing up real MCP servers per
 provider. Given this is a single-user local tool, that was a deliberate simplification: tools are
 plain async Python functions, organized and typed exactly as the MCP diagram grouped them, so
 wrapping them in real MCP servers later is mechanical if ever needed — without paying for that
-complexity (process lifecycle management, IPC) up front. Same logic for auth (none — it's your
-own machine) and the database (SQLite file, not Postgres).
+complexity (process lifecycle management, IPC) up front. Same logic for auth (none on your
+own machine, one shared password online) and the database (SQLite file, not Postgres).
 
 ### 8.2 Why hard guardrails instead of better prompting
 

@@ -1,5 +1,6 @@
 import datetime
-import math
+
+from tools.schedule_rules import distance_km, flight_limits, is_open, parse_local_time, travel_minutes
 
 PACE_TARGETS = {"relaxed": 3, "moderate": 4, "packed": 6}
 
@@ -14,7 +15,8 @@ DEFAULT_DURATION_MINUTES = {
     "entertainment": 120,
 }
 OUTDOOR_CATEGORIES = {"nature", "park", "attraction"}
-TRAVEL_BUFFER_MINUTES = 25
+WAIT_STEP = datetime.timedelta(minutes=30)
+SHORT_WAIT_MINUTES = 60
 
 
 def _duration_for(category: str | None) -> int:
@@ -23,19 +25,39 @@ def _duration_for(category: str | None) -> int:
     return 90
 
 
-def _polar_sort(places: list[dict]) -> list[dict]:
-    lats = [p["lat"] for p in places if p.get("lat") is not None]
-    lons = [p["lon"] for p in places if p.get("lon") is not None]
-    if not lats:
-        return places
-    centroid = (sum(lats) / len(lats), sum(lons) / len(lons))
+def _visit_time(place: dict) -> datetime.timedelta:
+    return datetime.timedelta(minutes=_duration_for(place.get("category")))
 
-    def angle(p):
-        if p.get("lat") is None or p.get("lon") is None:
-            return 0
-        return math.atan2(p["lat"] - centroid[0], p["lon"] - centroid[1])
 
-    return sorted(places, key=angle)
+def _next_visit(
+    remaining: list[dict], previous: dict | None, clock: datetime.datetime, day_end: datetime.datetime
+) -> tuple[dict, datetime.datetime, datetime.datetime] | None:
+    """The best place that fits before day_end: open ones first, then nearest to the previous stop.
+    Places that open much later wait until nothing else is left, so bars land in the evening.
+    A day opens with the most outlying place, so the area around it is visited together."""
+    located = [p for p in remaining if p.get("lat") is not None and p.get("lon") is not None]
+    centre = {key: sum(p[key] for p in located) / len(located) for key in ("lat", "lon")} if located else {}
+    best = None
+    for place in remaining:
+        arrival = clock + datetime.timedelta(minutes=travel_minutes(previous, place)) if previous else clock
+        duration = _visit_time(place)
+        if arrival + duration > day_end:
+            continue
+        start = arrival
+        while start + duration <= day_end and is_open(place.get("opening_hours"), start, start + duration) is False:
+            start += WAIT_STEP
+        closed = start + duration > day_end
+        if closed:
+            start = arrival
+        end = start + duration
+        wait = (start - arrival).total_seconds() / 60
+        distance = distance_km(previous or centre, place) or 0
+        unlocated = place.get("lat") is None or place.get("lon") is None
+        # 3 minutes per km matches travel_minutes, so waiting and travelling are weighed equally.
+        rank = (closed, wait > SHORT_WAIT_MINUTES, unlocated, distance * 3 + wait if previous else -distance)
+        if best is None or rank < best[0]:
+            best = rank, (place, start, end)
+    return best and best[1]
 
 
 def optimize_itinerary(
@@ -50,6 +72,8 @@ def optimize_itinerary(
     flight: dict | None = None,
     hotel: dict | None = None,
     rest_days: list[int] | None = None,
+    landing_time: str | None = None,
+    return_departure_time: str | None = None,
 ) -> dict:
     start = datetime.date.fromisoformat(start_date)
     end = datetime.date.fromisoformat(end_date)
@@ -60,41 +84,49 @@ def optimize_itinerary(
     rest_days = set(rest_days or [])
     if any(not isinstance(day, int) or not 1 <= day <= num_days for day in rest_days):
         return {"error": "rest_days must contain day numbers within the trip"}
-    remaining_days = num_days - len(rest_days)
+    for name, value in (("landing_time", landing_time), ("return_departure_time", return_departure_time)):
+        if value and not parse_local_time(value):
+            return {"error": f"{name} must be a local date and time, such as 2027-01-10T18:00"}
     target_per_day = PACE_TARGETS.get(pace, PACE_TARGETS["moderate"])
     weather_by_date = weather_by_date or {}
 
-    ordered = _polar_sort(places)
-
-    day_start = datetime.datetime.strptime(daily_start_time, "%H:%M")
-    day_end = datetime.datetime.strptime(daily_end_time, "%H:%M")
-    days = []
-    idx = 0
+    earliest, latest = flight_limits(flight, landing_time, return_departure_time)
+    opens = datetime.datetime.strptime(daily_start_time, "%H:%M").time()
+    closes = datetime.datetime.strptime(daily_end_time, "%H:%M").time()
+    windows = {}
     for day_num in range(1, num_days + 1):
+        day = start + datetime.timedelta(days=day_num - 1)
+        day_start, day_end = datetime.datetime.combine(day, opens), datetime.datetime.combine(day, closes)
+        windows[day_num] = max(day_start, earliest or day_start), min(day_end, latest or day_end)
+    shortest_visit = min(map(_visit_time, places), default=datetime.timedelta(minutes=90))
+    remaining_days = sum(end - begin >= shortest_visit for day_num, (begin, end) in windows.items() if day_num not in rest_days)
+
+    remaining = list(places)
+    days = []
+    for day_num, (clock, day_end) in windows.items():
         date = (start + datetime.timedelta(days=day_num - 1)).isoformat()
         weather = weather_by_date.get(date)
         if day_num in rest_days:
             days.append({"day_number": day_num, "date": date, "weather": weather, "activities": [], "rest_day": True})
             continue
+        shortened = clock.time() != opens or day_end.time() != closes or clock.date() != day_end.date()
+        if day_end - clock < shortest_visit:
+            day = {"day_number": day_num, "date": date, "weather": weather, "activities": []}
+            days.append({**day, "travel_day": True} if shortened else day)
+            continue
         rainy = bool(weather and weather.get("rain_probability", 0) >= 70)
 
-        # If there aren't enough places to hit target_per_day on every remaining day, spread what's
-        # left evenly instead of letting earlier days greedily exhaust the list and starving later
-        # ones (recomputed each day so a day that under-fills due to the time window doesn't starve
-        # the days after it either).
-        remaining_places = len(ordered) - idx
-        day_target = min(target_per_day, -(-remaining_places // remaining_days)) if remaining_places > 0 else 0
+        # Shares what's left evenly, so early days don't use up the places and leave later ones empty.
+        day_target = min(target_per_day, -(-len(remaining) // remaining_days))
 
         activities = []
-        clock = day_start
-        count = 0
-        while idx < len(ordered) and count < day_target:
-            place = ordered[idx]
-            category = (place.get("category") or "").lower()
-            duration = _duration_for(category)
-
-            if clock + datetime.timedelta(minutes=duration) > day_end:
+        previous = None
+        while remaining and len(activities) < day_target:
+            visit = _next_visit(remaining, previous, clock, day_end)
+            if visit is None:
                 break
+            place, visit_start, visit_end = visit
+            category = (place.get("category") or "").lower()
 
             activity = {
                 "place_id": place.get("place_id"),
@@ -103,23 +135,40 @@ def optimize_itinerary(
                 "lat": place.get("lat"),
                 "lon": place.get("lon"),
                 "address": place.get("address"),
-                "start_time": clock.strftime("%H:%M"),
-                "end_time": (clock + datetime.timedelta(minutes=duration)).strftime("%H:%M"),
+                "start_time": visit_start.strftime("%H:%M"),
+                "end_time": visit_end.strftime("%H:%M"),
+                "opening_hours": place.get("opening_hours"),
             }
+            if is_open(place.get("opening_hours"), visit_start, visit_end) is False:
+                activity["hours_warning"] = f"May be closed at this time. Listed hours: {place['opening_hours']}"
             if rainy and category in OUTDOOR_CATEGORIES:
                 activity["weather_warning"] = (
                     f"{weather.get('rain_probability')}% rain chance forecast — consider an indoor alternative."
                 )
 
             activities.append(activity)
-            clock += datetime.timedelta(minutes=duration + TRAVEL_BUFFER_MINUTES)
-            idx += 1
-            count += 1
+            clock = visit_end
+            previous = place
+            remaining = [p for p in remaining if p is not place]
 
-        days.append({"day_number": day_num, "date": date, "weather": weather, "activities": activities})
+        day = {"day_number": day_num, "date": date, "weather": weather, "activities": activities}
+        if shortened and remaining and not activities:
+            day["travel_day"] = True
+        days.append(day)
         remaining_days -= 1
 
-    unscheduled = ordered[idx:]
+    if all(day.get("travel_day") for day in days if not day.get("rest_day")) and len(rest_days) < num_days:
+        return {"error": "The flight times leave no time for activities. Check that the flight matches the trip dates."}
+
+    unknown = None
+    if not earliest and not latest:
+        unknown = "Flight times unknown, so the arrival and departure days are"
+    elif not earliest:
+        unknown = "Landing time unknown, so the arrival day is"
+    elif not latest:
+        unknown = "Return flight time unknown, so the departure day is"
+    schedule_note = unknown and f"{unknown} planned in full. Share your times in the chat to adjust."
+
     return {
         "destination": destination,
         "start_date": start_date,
@@ -127,6 +176,9 @@ def optimize_itinerary(
         "pace": pace,
         "flight": flight,
         "hotel": hotel,
+        "landing_time": landing_time,
+        "return_departure_time": return_departure_time,
+        "schedule_note": schedule_note,
         "days": days,
-        "unscheduled_places": [{"name": p.get("name"), "place_id": p.get("place_id")} for p in unscheduled],
+        "unscheduled_places": [{"name": p.get("name"), "place_id": p.get("place_id")} for p in remaining],
     }

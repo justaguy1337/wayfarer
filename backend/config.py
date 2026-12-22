@@ -33,7 +33,14 @@ class Settings:
     host: str = os.getenv("HOST", "0.0.0.0")
     port: int = int(os.getenv("PORT", "8000"))
 
-    database_path: str = os.getenv("DATABASE_PATH", str(BASE_DIR / "travel_agent.db"))
+    # For an online copy. The defaults suit running it on your own computer.
+    app_password: str = os.getenv("APP_PASSWORD", "")
+    require_login: bool = os.getenv("REQUIRE_LOGIN", "") == "1"
+    daily_message_limit: int = int(os.getenv("DAILY_MESSAGE_LIMIT") or 0)  # 0 means no limit
+    backup_dir: str = os.getenv("BACKUP_DIR", "")
+
+    # A relative path counts from this folder, so starting the backend elsewhere doesn't open another database.
+    database_path: str = str(BASE_DIR / os.getenv("DATABASE_PATH", "travel_agent.db"))
 
 
 settings = Settings()

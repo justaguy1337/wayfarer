@@ -1,12 +1,18 @@
 import json
+import logging
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 
 from config import settings
 
 DEFAULT_TRIP_TITLE = "New trip"
+UNAVAILABLE_MESSAGE = (
+    "Couldn't save or load your trip. Check that the disk isn't full and no other program is using the trip database."
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -29,10 +35,14 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at REAL NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions (id)
 );
+
+CREATE TABLE IF NOT EXISTS usage (
+    day TEXT PRIMARY KEY,
+    messages INTEGER NOT NULL
+);
 """
 
-# Columns added after the initial release. CREATE TABLE IF NOT EXISTS won't add columns to an
-# already-existing table, so new columns go here instead of editing SCHEMA above.
+# Add new columns here, not in SCHEMA, which doesn't change a table that already exists.
 SESSION_COLUMN_MIGRATIONS = {
     "trip_summary": "TEXT",
     "flight_options": "TEXT",
@@ -61,6 +71,34 @@ def init_db():
                 conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {col_type}")
 
 
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def count_message() -> bool:
+    """Counts one message towards today's limit. Returns False if the limit was already reached."""
+    with get_db() as conn:
+        count = conn.execute(
+            "INSERT INTO usage VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET messages = messages + 1 RETURNING messages",
+            (_today(),),
+        ).fetchone()[0]
+    if count == 1 and settings.backup_dir:
+        try:
+            _back_up()
+        except (OSError, ValueError, sqlite3.Error):
+            logging.exception("Backup failed")
+    return not settings.daily_message_limit or count <= settings.daily_message_limit
+
+
+def _back_up() -> None:
+    folder = Path(settings.backup_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    with get_db() as source, closing(sqlite3.connect(folder / f"trips-{_today()}.db")) as copy:
+        source.backup(copy)
+    for old in sorted(folder.glob("trips-*.db"))[:-7]:
+        old.unlink()
+
+
 def create_session(title: str = "New trip") -> str:
     session_id = str(uuid.uuid4())
     now = time.time()
@@ -70,6 +108,19 @@ def create_session(title: str = "New trip") -> str:
             (session_id, title, now, now),
         )
     return session_id
+
+
+def reuse_empty_session() -> str | None:
+    """An unused "New trip" moved to the top of the list, so opening the app doesn't pile up blank trips."""
+    with get_db() as conn:
+        row = conn.execute(
+            """SELECT id FROM sessions s WHERE title = ? AND itinerary IS NULL
+               AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id = s.id) ORDER BY updated_at DESC""",
+            (DEFAULT_TRIP_TITLE,),
+        ).fetchone()
+        if row:
+            conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (time.time(), row["id"]))
+        return row["id"] if row else None
 
 
 def list_sessions() -> list[dict]:
@@ -170,6 +221,11 @@ def add_message(
             ),
         )
         conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
+
+
+def delete_messages_after(session_id: str, message_id: int):
+    with get_db() as conn:
+        conn.execute("DELETE FROM messages WHERE session_id = ? AND id > ?", (session_id, message_id))
 
 
 def get_messages(session_id: str) -> list[dict]:

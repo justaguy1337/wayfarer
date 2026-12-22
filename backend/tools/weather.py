@@ -1,54 +1,44 @@
 import datetime
 
-import httpx
-
 from config import settings
+from tools.http_client import request_json
 
 GEOCODE_URL = "https://api.openweathermap.org/geo/1.0/direct"
 FORECAST_URL = "https://api.openweathermap.org/data/2.5/forecast"
 
 
 async def get_weather(location: str, date: str) -> dict:
-    """date is 'YYYY-MM-DD'. OpenWeather's free tier only forecasts ~5 days out;
-    beyond that we return a climatology-style note instead of fabricating data."""
-    if not settings.openweather_api_key:
-        return {"error": "OPENWEATHER_API_KEY is not configured in backend.env"}
-
-    async with httpx.AsyncClient(timeout=20) as client:
-        geo_resp = await client.get(
-            GEOCODE_URL,
-            params={"q": location, "limit": 1, "appid": settings.openweather_api_key},
-        )
-        if geo_resp.status_code >= 400:
-            return {"error": f"OpenWeather geocode error {geo_resp.status_code}"}
-        geo = geo_resp.json()
-        if not geo:
-            return {"error": f"Could not resolve location '{location}'"}
+    """date is 'YYYY-MM-DD'. The free forecast covers about 5 days, so later dates get a note instead."""
+    target_date = datetime.date.fromisoformat(date)
+    geo = await request_json(
+        "OpenWeather", "OPENWEATHER_API_KEY", "GET", GEOCODE_URL, expected=list,
+        params={"q": location, "limit": 1, "appid": settings.openweather_api_key},
+    )
+    if not geo:
+        return {"error": f"Could not resolve location '{location}'"}
+    try:
         lat, lon = geo[0]["lat"], geo[0]["lon"]
+    except (KeyError, TypeError):
+        return {"error": f"Could not resolve location '{location}'"}
 
-        target_date = datetime.date.fromisoformat(date)
-        days_out = (target_date - datetime.date.today()).days
+    days_out = (target_date - datetime.date.today()).days
+    if days_out < 0 or days_out > 5:
+        return {
+            "location": location,
+            "date": date,
+            "note": (
+                "Requested date is outside the 5-day forecast window supported by the "
+                "free OpenWeather API. Treat as unconfirmed and re-check closer to the trip."
+            ),
+            "forecast_available": False,
+        }
 
-        if days_out < 0 or days_out > 5:
-            return {
-                "location": location,
-                "date": date,
-                "note": (
-                    "Requested date is outside the 5-day forecast window supported by the "
-                    "free OpenWeather API. Treat as unconfirmed and re-check closer to the trip."
-                ),
-                "forecast_available": False,
-            }
+    data = await request_json(
+        "OpenWeather", "OPENWEATHER_API_KEY", "GET", FORECAST_URL,
+        params={"lat": lat, "lon": lon, "appid": settings.openweather_api_key, "units": "metric"},
+    )
 
-        resp = await client.get(
-            FORECAST_URL,
-            params={"lat": lat, "lon": lon, "appid": settings.openweather_api_key, "units": "metric"},
-        )
-        if resp.status_code >= 400:
-            return {"error": f"OpenWeather forecast error {resp.status_code}"}
-        data = resp.json()
-
-    day_entries = [e for e in data.get("list", []) if e["dt_txt"].startswith(date)]
+    day_entries = [e for e in data.get("list") or [] if e["dt_txt"].startswith(date)]
     if not day_entries:
         return {"location": location, "date": date, "forecast_available": False, "note": "No forecast entries for this date"}
 
