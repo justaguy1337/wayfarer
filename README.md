@@ -91,3 +91,7 @@ Any other host works if it runs Docker, provides HTTPS and keeps `/data` on a pe
 - SQLite stores trips, messages, itineraries, and budgets in `backend/travel_agent.db` by default. Trips aren't separated by user, so an online copy is for one person or a trusted group.
 
 For architecture details, tool internals, SSE events, and design notes, see [`detailed_readme.md`](detailed_readme.md).
+
+## License
+
+[MIT](LICENSE)
