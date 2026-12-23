@@ -4,8 +4,7 @@ import re
 import unicodedata
 from collections import Counter
 
-from google.genai import types
-
+from agent import nvidia
 from tools.modifier import rename_places
 
 # Japanese mixes three scripts, and Chinese shares one of them.
@@ -43,7 +42,7 @@ def foreign_places(itinerary: dict, script: str | None) -> list[str]:
     return list(dict.fromkeys(n for n in names if script and _main_script(n) not in (None, script)))
 
 
-async def translate_places(generate, itinerary: dict, rows: list[dict]) -> bool:
+async def translate_places(itinerary: dict, rows: list[dict]) -> bool:
     """Translates foreign names in place. Returns False if any had to stay as they were."""
     script = reader_script(rows)
     names = foreign_places(itinerary, script)
@@ -57,11 +56,8 @@ async def translate_places(generate, itinerary: dict, rows: list[dict]) -> bool:
         + "\n".join(f"{i}. {name}" for i, name in enumerate(names, 1))
     )
     try:
-        response = await generate(
-            contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
-            config=types.GenerateContentConfig(temperature=0),
-        )
-        lines = re.findall(r"^\W*(\d+)[.)]\s*(.+?)[\s*]*$", response.text or "", re.MULTILINE)
+        reply = await nvidia.generate([{"role": "user", "content": prompt}], temperature=0)
+        lines = re.findall(r"^\W*(\d+)[.)]\s*(.+?)[\s*]*$", reply["content"], re.MULTILINE)
     except Exception:
         return False  # the plan matters more than its language, and a notice tells the user
     translated = {names[int(n) - 1]: text for n, text in lines if 0 < int(n) <= len(names) and _main_script(text) == script}

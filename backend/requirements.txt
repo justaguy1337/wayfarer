@@ -2,7 +2,6 @@ fastapi==0.115.6
 uvicorn[standard]==0.34.0
 python-dotenv>=1.1.0
 httpx==0.28.1
-google-genai>=1.63.0
 pydantic==2.10.4
 ddgs==9.16.1
 # Used by ddgs. Pinned because a newer version broke web search before.

@@ -2,7 +2,6 @@ import unittest
 
 import database
 from agent.language import foreign_places, reader_script
-from google.genai import errors
 from tests.test_agent_failures import TRIP, ChatCase, call, text
 
 
@@ -66,7 +65,7 @@ class PlanLanguageTest(ChatCase):
         self.assertIn("itinerary_update", [e["type"] for e in events])
 
     def test_failed_translation_keeps_the_plan_and_says_so(self):
-        for failure in (errors.APIError(503, {}), text("Sorry"), text("")):
+        for failure in (RuntimeError("down"), text("Sorry"), text("")):
             with self.subTest(failure=failure):
                 self.session_id = database.create_session()
                 events = self.chat(plan("Исторический музей"), failure, text("Done"), message="Tokyo trip")

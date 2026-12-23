@@ -3,18 +3,14 @@ import re
 import sqlite3
 from textwrap import shorten
 from datetime import date, timedelta
-from functools import partial
 from typing import AsyncGenerator
 
-from google import genai
-from google.genai import types
-
 import database
-from agent import chat_completions
+from agent import nvidia
 from agent.language import language_notice, translate_places
 from agent.notices import Lookups, same_amount, weather_notice
 from agent.registry import call_tool, extract_itinerary
-from agent.tool_schemas import progress_label, to_gemini_tool
+from agent.tool_schemas import progress_label
 from config import settings
 from tools.currency import preferred_currency
 from tools.flights import convert_flight_prices
@@ -114,8 +110,6 @@ Guidelines:
   first) rather than rebuilding the whole plan from scratch, unless the change is substantial.
 """
 
-_TOOL = to_gemini_tool()
-
 # Per turn. Small models keep searching even when the prompt tells them to stop.
 TOOL_CALL_LIMITS = {
     "search_places": 5,
@@ -141,15 +135,6 @@ def _safe_json(obj) -> str:
     return text
 
 
-def _parse_tool_result(content: str) -> dict:
-    """Gemini's FunctionResponse.response must be a struct (dict), not a raw string."""
-    try:
-        parsed = json.loads(content)
-        return parsed if isinstance(parsed, dict) else {"result": parsed}
-    except (json.JSONDecodeError, TypeError):
-        return {"result": content}
-
-
 def _full_flight(flight: dict, options: list[dict] | None) -> dict:
     """Models often drop the segments when repeating an offer, and scheduling needs their times."""
     offer = next((o for o in options or [] if o.get("id") and o["id"] == flight.get("id")), None)
@@ -173,12 +158,6 @@ def _restore_offers(args: dict, flights: list[dict], hotels: list[dict]) -> None
         target["hotel"] = _with_live_mode(hotel, next((h for h in hotels if h.get("name") and h["name"] == hotel.get("name")), None))
 
 
-def _extract_text(content) -> str:
-    if not content or not content.parts:
-        return ""
-    return "".join(p.text for p in content.parts if getattr(p, "text", None))
-
-
 def _trip_title(message: str) -> str:
     first_line = next((line.strip() for line in message.splitlines() if line.strip()), "")
     match = re.search(
@@ -197,7 +176,7 @@ def _trip_title(message: str) -> str:
     return shorten(first_line[:1].upper() + first_line[1:], width=48, placeholder="…")
 
 
-async def _classify_new_trip(generate, current_destination: str, message: str) -> bool:
+async def _classify_new_trip(current_destination: str, message: str) -> bool:
     prompt = (
         f"The user is currently planning a trip to {current_destination}. Their new message is:\n"
         f'"{message}"\n\n'
@@ -206,19 +185,16 @@ async def _classify_new_trip(generate, current_destination: str, message: str) -
         "same destination)? Reply with exactly one word: NEW or CONTINUE."
     )
     try:
-        response = await generate(
-            contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
-            config=types.GenerateContentConfig(temperature=0, max_output_tokens=10),
-        )
-        text = _extract_text(response.candidates[0].content).strip().upper()
+        reply = await nvidia.generate([{"role": "user", "content": prompt}], temperature=0, max_tokens=10)
+        text = reply["content"].strip().upper()
         return text.startswith("NEW")
-    except (chat_completions.ChatCompletionsRateLimitError, chat_completions.NvidiaConnectionError):
+    except nvidia.NvidiaUnavailableError:
         raise
     except Exception:
         return False
 
 
-async def _missing_essentials(generate, rows: list[dict]) -> str | None:
+async def _missing_essentials(rows: list[dict]) -> str | None:
     """The question to ask before planning, or None if nothing is missing. Checked in code because
     small models start researching even when the prompt tells them to ask first."""
     today = date.today()
@@ -250,11 +226,8 @@ async def _missing_essentials(generate, rows: list[dict]) -> str | None:
         f"{shorten(rows[-1]['content'], 200)}"
     )
     try:
-        response = await generate(
-            contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
-            config=types.GenerateContentConfig(temperature=0.4, max_output_tokens=300),
-        )
-        text = _extract_text(response.candidates[0].content).strip()
+        reply = await nvidia.generate([{"role": "user", "content": prompt}], temperature=0.4, max_tokens=300)
+        text = reply["content"].strip()
         verdict, _, question = text.partition("\n")
         missing = verdict.upper().replace("*", "").partition("MISSING:")
         if not missing[1]:
@@ -262,13 +235,13 @@ async def _missing_essentials(generate, rows: list[dict]) -> str | None:
         if missing[2].strip(" .") in ("", "NONE"):
             return None
         return question.strip() or None
-    except (chat_completions.ChatCompletionsRateLimitError, chat_completions.NvidiaConnectionError):
+    except nvidia.NvidiaUnavailableError:
         raise
     except Exception:
         return None
 
 
-async def _update_trip_summary(generate, session_id: str, user_message: str, assistant_text: str) -> None:
+async def _update_trip_summary(session_id: str, user_message: str, assistant_text: str) -> None:
     try:
         prev_summary = database.get_trip_summary(session_id) or "(none yet)"
     except sqlite3.Error:
@@ -283,84 +256,54 @@ async def _update_trip_summary(generate, session_id: str, user_message: str, ass
         "text, no markdown, under 200 words."
     )
     try:
-        response = await generate(
-            contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
-            config=types.GenerateContentConfig(temperature=0.3, max_output_tokens=350),
-        )
-        summary = _extract_text(response.candidates[0].content).strip()
+        reply = await nvidia.generate([{"role": "user", "content": prompt}], temperature=0.3, max_tokens=350)
+        summary = reply["content"].strip()
         if summary:
             database.save_trip_summary(session_id, summary)
     except Exception:
         pass
 
 
-def _build_contents(rows: list[dict]) -> list[types.Content]:
-    contents = []
-    for r in rows:
-        if r["role"] == "user":
-            contents.append(types.Content(role="user", parts=[types.Part(text=r["content"] or "")]))
-        elif r["role"] == "assistant" and r["tool_calls"]:
-            parts = [
-                types.Part(function_call=types.FunctionCall(name=tc["name"], args=json.loads(tc["arguments"] or "{}")))
-                for tc in r["tool_calls"]
+def _build_messages(system: str, rows: list[dict]) -> list[dict]:
+    messages = [{"role": "system", "content": system}]
+    pending = []
+    for index, row in enumerate(rows):
+        if row["role"] == "tool":
+            if pending:
+                messages.append({"role": "tool", "tool_call_id": pending.pop(0), "content": row["content"]})
+            continue
+
+        # A saved turn can end partway through a batch of tool calls.
+        for call_id in pending:
+            messages.append({
+                "role": "tool", "tool_call_id": call_id, "content": '{"error":"The previous turn ended before this tool completed."}',
+            })
+        pending = []
+
+        message = {"role": row["role"], "content": row["content"] or ""}
+        if row["tool_calls"]:
+            # Saved ids can be blank or repeat between turns, so each call gets a fresh one.
+            pending = [f"call_{index}_{i}" for i in range(len(row["tool_calls"]))]
+            message["tool_calls"] = [
+                _tool_call(call_id, call["name"], call["arguments"] or "{}") for call_id, call in zip(pending, row["tool_calls"])
             ]
-            contents.append(types.Content(role="model", parts=parts))
-        elif r["role"] == "assistant":
-            contents.append(types.Content(role="model", parts=[types.Part(text=r["content"] or "")]))
-        elif r["role"] == "tool":
-            contents.append(
-                types.Content(
-                    role="user",
-                    parts=[types.Part(function_response=types.FunctionResponse(name=r["name"], response=_parse_tool_result(r["content"])))],
-                )
-            )
-    return contents
+        messages.append(message)
+    return messages
+
+
+def _tool_call(call_id: str, name: str, arguments: str) -> dict:
+    return {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
 
 
 async def run_agent_turn(session_id: str, user_message: str, force: bool = False, retry: bool = False) -> AsyncGenerator[dict, None]:
-    if settings.llm_provider == "openrouter":
-        if not settings.openrouter_api_key:
-            yield {"type": "error", "message": "OPENROUTER_API_KEY is not configured."}
-            return
-        generate = partial(
-            chat_completions.generate_openrouter_content,
-            api_key=settings.openrouter_api_key,
-            model=settings.openrouter_model,
-            fallback_model=settings.openrouter_fallback_model,
-        )
-    elif settings.llm_provider == "nvidia":
-        if not settings.nvidia_api_key:
-            yield {"type": "error", "message": "NVIDIA_API_KEY is not configured."}
-            return
-        generate = partial(
-            chat_completions.generate_nvidia_content,
-            api_key=settings.nvidia_api_key,
-            model=settings.nvidia_model,
-        )
-    elif settings.llm_provider == "gemini":
-        if not settings.gemini_api_key:
-            yield {"type": "error", "message": "GEMINI_API_KEY is not configured in backend.env"}
-            return
-        client = genai.Client(
-            api_key=settings.gemini_api_key,
-            http_options=types.HttpOptions(
-                retry_options=types.HttpRetryOptions(
-                    attempts=3,
-                    initial_delay=1,
-                    max_delay=3,
-                    http_status_codes=[503],
-                ),
-            ),
-        )
-        generate = partial(client.aio.models.generate_content, model=settings.gemini_model)
-    else:
-        yield {"type": "error", "message": "Set LLM_PROVIDER to openrouter, nvidia, or gemini."}
+    if not settings.nvidia_api_key:
+        yield {"type": "error", "message": "NVIDIA_API_KEY is not configured."}
         return
 
     session = database.get_session(session_id)
     existing_itinerary = session.get("itinerary") if session else None
     if existing_itinerary and not force:
-        if await _classify_new_trip(generate, existing_itinerary.get("destination", "the current trip"), user_message):
+        if await _classify_new_trip(existing_itinerary.get("destination", "the current trip"), user_message):
             yield {"type": "confirm_new_trip", "message": user_message, "current_destination": existing_itinerary.get("destination")}
             return
 
@@ -377,7 +320,7 @@ async def run_agent_turn(session_id: str, user_message: str, force: bool = False
     last = next((i for i in reversed(range(len(history))) if history[i]["role"] == "user"), None)
     unanswered = last is not None and not any(r["role"] == "assistant" and r["content"] for r in history[last:])
     if retry and unanswered and history[last]["content"] == user_message:
-        # Half-finished tool calls would make the providers reject the conversation.
+        # Half-finished tool calls would make NVIDIA reject the conversation.
         database.delete_messages_after(session_id, history[last]["id"])
     else:
         database.add_message(session_id, "user", content=user_message)
@@ -385,7 +328,7 @@ async def run_agent_turn(session_id: str, user_message: str, force: bool = False
     rows = database.get_messages(session_id)
     can_translate = True
     if existing_itinerary and language_notice(existing_itinerary, rows):
-        can_translate = await translate_places(generate, existing_itinerary, rows)
+        can_translate = await translate_places(existing_itinerary, rows)
         kept = [n for n in existing_itinerary.get("notices") or [] if n["id"] != "language"]
         existing_itinerary["notices"] = kept + language_notice(existing_itinerary, rows)
         database.save_itinerary(session_id, existing_itinerary)
@@ -399,16 +342,14 @@ async def run_agent_turn(session_id: str, user_message: str, force: bool = False
         system_instruction += f"\n\nRunning summary of this trip so far (for your own reference):\n{trip_summary}"
 
     if not existing_itinerary and not force:
-        missing = await _missing_essentials(generate, rows)
+        missing = await _missing_essentials(rows)
         if missing:
             database.add_message(session_id, "assistant", content=missing)
             yield {"type": "token", "content": missing}
             yield {"type": "done"}
             return
 
-    config = types.GenerateContentConfig(tools=[_TOOL], system_instruction=system_instruction, temperature=0.5)
-
-    contents = _build_contents(rows)
+    messages = _build_messages(system_instruction, rows)
     call_counts: dict[str, int] = {}
     known_flights = [*((session or {}).get("flight_options") or [])]
     if existing_itinerary and (saved_flight := existing_itinerary.get("flight")) and saved_flight.get("itineraries"):
@@ -421,25 +362,22 @@ async def run_agent_turn(session_id: str, user_message: str, force: bool = False
     requested_repair = False
 
     for _ in range(MAX_ITERATIONS):
-        response = await generate(contents=contents, config=config)
+        reply = await nvidia.generate(messages, tools=True, temperature=0.5)
 
-        if not response.candidates:
-            raise RuntimeError(EMPTY_REPLY_TEXT)
-        candidate = response.candidates[0]
-        parts = candidate.content.parts or [] if candidate.content else []
-        function_calls = [p.function_call for p in parts if getattr(p, "function_call", None)]
-
-        if function_calls:
-            assistant_tool_calls = [
-                {"id": fc.id or f"call_{i}", "name": fc.name, "arguments": json.dumps(dict(fc.args or {}), default=str)}
-                for i, fc in enumerate(function_calls)
+        if reply["tool_calls"]:
+            calls = [
+                {"id": call["id"] or f"call_{len(messages)}_{i}", "name": call["name"], "arguments": json.dumps(call["args"])}
+                for i, call in enumerate(reply["tool_calls"])
             ]
-            database.add_message(session_id, "assistant", content=None, tool_calls=assistant_tool_calls)
-            contents.append(candidate.content)
+            database.add_message(session_id, "assistant", content=None, tool_calls=calls)
+            messages.append({
+                "role": "assistant", "content": reply["content"],
+                "tool_calls": [_tool_call(call["id"], call["name"], call["arguments"]) for call in calls],
+            })
 
-            for fc in function_calls:
-                name = fc.name
-                args = dict(fc.args or {})
+            for call in calls:
+                name = call["name"]
+                args = json.loads(call["arguments"])
                 if currency and name == "search_flights":
                     args["currency"] = currency
                 if currency and name == "calculate_budget":
@@ -511,7 +449,7 @@ async def run_agent_turn(session_id: str, user_message: str, force: bool = False
                     itinerary["flight"], = await convert_flight_prices([itinerary["flight"]], currency)
 
                 if itinerary is not None and can_translate:
-                    can_translate = await translate_places(generate, itinerary, rows)
+                    can_translate = await translate_places(itinerary, rows)
 
                 if not over_limit:
                     yield {"type": "tool_end", "tool": name, "label": progress_label(name, args), "result": result}
@@ -541,24 +479,20 @@ async def run_agent_turn(session_id: str, user_message: str, force: bool = False
                     yield {"type": "hotel_options", "options": options}
 
                 result_str = _safe_json(result)
-                database.add_message(session_id, "tool", content=result_str, tool_call_id=fc.id or "", name=name)
-                contents.append(
-                    types.Content(
-                        role="user",
-                        parts=[types.Part(function_response=types.FunctionResponse(name=name, response=_parse_tool_result(result_str)))],
-                    )
-                )
+                database.add_message(session_id, "tool", content=result_str, tool_call_id=call["id"], name=name)
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": result_str})
 
             continue
 
         if incomplete_plan and not requested_repair:
             requested_repair = True
-            contents.append(types.Content(role="user", parts=[types.Part(
-                text="Complete the rejected itinerary using the tools before sending a final reply. "
-                     + " ".join(issue["message"] for issue in incomplete_plan)
-            )]))
+            messages.append({
+                "role": "user",
+                "content": "Complete the rejected itinerary using the tools before sending a final reply. "
+                           + " ".join(issue["message"] for issue in incomplete_plan),
+            })
             continue
-        final_text = _incomplete_plan_reply(incomplete_plan) if incomplete_plan else _extract_text(candidate.content)
+        final_text = _incomplete_plan_reply(incomplete_plan) if incomplete_plan else reply["content"]
         if not final_text.strip():
             raise RuntimeError(EMPTY_REPLY_TEXT)
         break
@@ -566,17 +500,14 @@ async def run_agent_turn(session_id: str, user_message: str, force: bool = False
         if incomplete_plan:
             final_text = _incomplete_plan_reply(incomplete_plan)
         else:
-            contents.append(types.Content(role="user", parts=[types.Part(
-                text="You've used up your research budget for this turn. Do not call any more tools. "
-                     "Summarize your best answer or plan using what you've gathered, "
-                     "and tell the user what's still missing."
-            )]))
+            messages.append({
+                "role": "user",
+                "content": "You've used up your research budget for this turn. Do not call any more tools. "
+                           "Summarize your best answer or plan using what you've gathered, "
+                           "and tell the user what's still missing.",
+            })
             try:
-                response = await generate(
-                    contents=contents,
-                    config=types.GenerateContentConfig(system_instruction=system_instruction, temperature=0.5),
-                )
-                final_text = _extract_text(response.candidates[0].content) or FALLBACK_TEXT
+                final_text = (await nvidia.generate(messages, temperature=0.5))["content"] or FALLBACK_TEXT
             except Exception:
                 final_text = FALLBACK_TEXT
 
@@ -585,4 +516,4 @@ async def run_agent_turn(session_id: str, user_message: str, force: bool = False
     yield {"type": "done"}
     if not trip_summary:  # question turns skip the summary, so the first one covers them all
         user_message = "\n".join(r["content"] for r in rows if r["role"] == "user" and r["content"])
-    await _update_trip_summary(generate, session_id, user_message, final_text)
+    await _update_trip_summary(session_id, user_message, final_text)

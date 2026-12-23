@@ -1,6 +1,6 @@
 # Wayfarer — Detailed Technical Reference
 
-This is the deep-dive companion to the top-level `README.md` (which just covers setup). This
+This is the deep-dive companion to the top-level `README.md` (which covers setup, deployment and where data is kept). This
 document explains *how* the system works, *why* it's built the way it is, and where to look for
 each piece of behavior — for whoever picks this codebase up next, including future-you.
 
@@ -8,20 +8,22 @@ each piece of behavior — for whoever picks this codebase up next, including fu
 
 ## 1. What this is
 
-Wayfarer is an AI travel planner for one person, a trusted group sharing one password online, or the public. A FastAPI backend runs an agentic loop
-against Google Gemini, OpenRouter, or NVIDIA Direct, calling 15 tools (real provider APIs +
+Wayfarer is an AI travel planner for one person, a trusted group sharing one password online, or the public.
+The live copy runs on Railway with `PUBLIC_ACCESS=1`. A FastAPI backend runs an agentic loop
+against an NVIDIA-hosted model, calling 16 tools (real provider APIs +
 deterministic internal logic) to research and build a day-by-day itinerary. A React/Vite frontend
 shows the agent's research happening live (streamed tool-by-tool over SSE) and renders the
 resulting itinerary, budget, map, and flight/hotel recommendations.
 
-Everything is stored in one local SQLite file — no external database, no user accounts.
+Everything is stored in one SQLite file on the machine running the backend — no external database, no
+user accounts. The browser only holds cookies and the theme choice, never trips.
 
 ---
 
 ## 2. Architecture at a glance
 
 ```
-Browser (React/Vite, :5173)
+Browser (React; Vite on :5173 in development, served by the backend online)
   │  REST: /api/sessions (CRUD)         SSE: POST /api/chat/stream
   ▼
 FastAPI backend (main.py)
@@ -30,8 +32,8 @@ FastAPI backend (main.py)
        │                            ▼
        │                   agent/orchestrator.py
        │                   (LLM tool-calling loop across
-       │                    Gemini / OpenRouter / NVIDIA
-       │                    + guardrails, see §5.4)
+       │                    nvidia.py + guardrails,
+       │                    see §5.4)
        │                            │
        │                    function_call / function_response
        │                            ▼
@@ -51,7 +53,8 @@ FastAPI backend (main.py)
   database.py  ◄─────────── all reads/writes go through here
        │
        ▼
-  SQLite (backend/travel_agent.db) — sessions + messages tables
+  SQLite — sessions, messages and usage tables
+  (backend/travel_agent.db locally, /data/travel_agent.db online)
 ```
 
 ---
@@ -61,13 +64,14 @@ FastAPI backend (main.py)
 | Layer | Choice | Why |
 |---|---|---|
 | Backend framework | FastAPI + uvicorn | async-native, plays well with streaming and async tool calls |
-| LLM | Gemini (`gemini-3.5-flash-lite`), OpenRouter (`particle-ai/particle-1:free`), or NVIDIA Direct (`nvidia/nemotron-3-ultra-550b-a55b`) | Gemini gives a 1M-token context window (moved off Groq, see §8.3); OpenRouter and NVIDIA Direct run via OpenAI-compatible Chat Completions (`agent/chat_completions.py`) |
+| LLM | NVIDIA-hosted `nvidia/nemotron-3-ultra-550b-a55b` | supports tool calling through a standard Chat Completions API, so plain `httpx` is enough and no SDK is needed |
 | Frontend | React + Vite | fast dev loop, no framework overhead needed for a single-page app |
-| Storage | SQLite (stdlib `sqlite3`, no ORM) | single-user, zero-ops, file-based |
+| Storage | SQLite (stdlib `sqlite3`, no ORM) | small scale, zero-ops, file-based |
 | Map | MapLibre + OpenFreeMap (OpenStreetMap data) | free, no API key; labels follow the browser's language |
+| Hosting | One Docker container on Railway with a volume at `/data` | one process and one disk is all SQLite needs; see §7.2 |
 | Charts | Hand-rolled inline SVG (`BudgetTrendChart.jsx`) | small enough not to need a charting library |
 
-No MCP servers, no message queue, no user accounts — deliberately, given the single-user scope (see
+No MCP servers, no message queue, no user accounts — deliberately, given the small scope (see
 §8.1).
 
 ---
@@ -77,7 +81,7 @@ No MCP servers, no message queue, no user accounts — deliberately, given the s
 ```
 backend/
   main.py                  FastAPI app, CORS, routers, and the built web page
-  auth.py                  Shared-password login for an online copy
+  auth.py                  Shared password, or private trips per browser, for an online copy
   config.py                Settings (env vars), loaded once at import
   database.py              All SQLite access — schema, migrations, CRUD
   models.py                Pydantic request bodies
@@ -85,13 +89,14 @@ backend/
   backend.env.example       Template with signup links, no real values
   agent/
     orchestrator.py         The agent loop — see §5.4
-    chat_completions.py     OpenAI-compatible client for OpenRouter & NVIDIA Direct
-    tool_schemas.py          Tool definitions (OpenAI-shaped) + Gemini schema converter
+    nvidia.py               The only code that calls the AI model
+    tool_schemas.py          Tool definitions, in the Chat Completions format
     registry.py              Dispatches a tool name/args to the actual Python function
   tools/                     One module per capability — see §5.6
   routers/
     chat.py                  POST /api/chat/stream, GET /api/chat/{id}/stream (SSE)
     trips.py                 Session CRUD
+  tests/                     unittest suite; no real API calls
 
 frontend/
   src/
@@ -101,6 +106,8 @@ frontend/
     remarkTravelText.js       Remark plugin for travel tables, dates, and flight details
     components/               See §6.2
     styles/global.css          Design tokens (colors, fonts, radii)
+
+Dockerfile                 Builds the page and the backend into one image
 ```
 
 ---
@@ -117,10 +124,15 @@ on `localhost` or `127.0.0.1`, for the development server; online, the page and 
 that lasts seven days and is signed with a key derived from the password, so nothing is stored and a
 new password signs everyone out. Every trip and chat address needs it. Twenty wrong passwords in 15
 minutes pause new sign-ins for everyone, without affecting people already signed in.
-With `PUBLIC_ACCESS=1` there is no sign-in, and a random cookie keeps each browser's trips private.
+
+With `PUBLIC_ACCESS=1` there is no sign-in, and `APP_PASSWORD` is ignored. `auth.visitor()` gives each
+browser a random ID in an HttpOnly, SameSite=Strict cookie that lasts a year from the last visit, and
+trips are stored under that ID. `auth.own_trip()` answers 404 for someone else's trip, exactly as for one
+that doesn't exist. `GET /api/health` returns `public`, so the sidebar can say who sees the trips.
 
 `routers/chat.py` allows one reply at a time per trip and three overall, and counts messages against
-`DAILY_MESSAGE_LIMIT` in the `usage` table, so deleting trips doesn't reset the count. It sends a
+`DAILY_MESSAGE_LIMIT` in the `usage` table, so deleting trips doesn't reset the count. On a public copy
+it checks `VISITOR_DAILY_LIMIT` first, so a visitor over their limit doesn't use up the total. It sends a
 comment every 15 seconds while the AI is quiet, so hosts don't close the connection.
 
 Each reply runs in its own task (`Run`), separate from the page's connection, so refreshing or losing
@@ -142,18 +154,9 @@ with `override=True` (so `backend.env` always wins over stray shell-level enviro
 this was a real bug we hit once). All settings are plain class attributes on a `Settings` singleton,
 imported everywhere as `from config import settings`.
 
-If `LLM_PROVIDER` is unset, `config.py` defaults to `openrouter` when `OPENROUTER_API_KEY` is
-non-empty and `gemini` otherwise (`nvidia` can be chosen explicitly).
-
 | Env var | Used by | Get it at |
 |---|---|---|
-| `LLM_PROVIDER` | `agent/orchestrator.py` | — (`gemini`, `openrouter`, or `nvidia`) |
-| `GEMINI_API_KEY` | `agent/orchestrator.py` | aistudio.google.com/apikey |
-| `GEMINI_MODEL` | same | — (defaults to `gemini-3.5-flash-lite`) |
-| `OPENROUTER_API_KEY` | `agent/chat_completions.py` | openrouter.ai/keys |
-| `OPENROUTER_MODEL` | same | — (defaults to `particle-ai/particle-1:free`) |
-| `OPENROUTER_FALLBACK_MODEL` | same | — (defaults to `baidu/ernie-5.5-flash-preview:free`; set empty to disable) |
-| `NVIDIA_API_KEY` | `agent/chat_completions.py` | build.nvidia.com |
+| `NVIDIA_API_KEY` | `agent/nvidia.py` | build.nvidia.com |
 | `NVIDIA_MODEL` | same | — (defaults to `nvidia/nemotron-3-ultra-550b-a55b`) |
 | `GEOAPIFY_API_KEY` | `tools/places.py`, `tools/geocode.py` | myprojects.geoapify.com |
 | `TOMTOM_API_KEY` | `tools/routing.py` | developer.tomtom.com |
@@ -165,19 +168,19 @@ non-empty and `gemini` otherwise (`nvidia` can be chosen explicitly).
 | `APP_PASSWORD`, `REQUIRE_LOGIN` | `auth.py` | — (online copies only) |
 | `PUBLIC_ACCESS`, `VISITOR_DAILY_LIMIT` | `auth.py`, `routers/chat.py` | — (public copies only; the limit defaults to 10) |
 | `DAILY_MESSAGE_LIMIT`, `BACKUP_DIR` | `database.py` | — (off unless set) |
-| `STORAGE_BUCKET`, `STORAGE_ENDPOINT`, `STORAGE_KEY_ID`, `STORAGE_KEY` | `litestream.yml` | Backblaze B2 (only for hosts without a permanent disk) |
 
 No key needed for currency (`tools/currency.py`, hits Frankfurter directly) or web search
 (`tools/events.py`, `tools/travel_requirements.py`, via `ddgs`, which is retried once because it sometimes returns nothing).
 
 ### 5.3 `database.py` and schema
 
-Two tables, no ORM:
+Three tables, no ORM:
 
 ```sql
 sessions (id, title, itinerary, budget, trip_summary, flight_options, hotel_options,
           created_at, updated_at, owner)
 messages (id, session_id, role, content, tool_calls, tool_call_id, name, created_at)
+usage    (day, messages)
 ```
 
 `itinerary`, `budget`, `flight_options`, `hotel_options`, and each message's `tool_calls` are
@@ -189,27 +192,26 @@ lets the orchestrator auto-title a trip once without clobbering manual renames.
 `owner` is empty unless `PUBLIC_ACCESS=1`, when it holds the browser's random `wayfarer_visitor` cookie.
 Every route that takes a trip ID must check it with `auth.own_trip()`.
 
+`usage` counts messages. Its `day` key is the UTC date for the total, or the date and the visitor's ID for
+one browser. The first message of a day also triggers `_back_up()`, which keeps seven daily copies in `BACKUP_DIR`.
+
 **Migrations**: `trip_summary`, `flight_options`, `hotel_options`, `owner` were added after the initial
 schema. Since `CREATE TABLE IF NOT EXISTS` doesn't add columns to an already-existing table,
 `SESSION_COLUMN_MIGRATIONS` + a `PRAGMA table_info` check in `init_db()` adds any missing columns
 on startup. Add new session-level columns there, not in `SCHEMA`, so existing `.db` files upgrade
 automatically instead of needing to be deleted.
 
-### 5.4 `agent/orchestrator.py` and `agent/chat_completions.py` — the agent loop
+### 5.4 `agent/orchestrator.py` and `agent/nvidia.py` — the agent loop
 
 This is the core of the system. `run_agent_turn(session_id, user_message, force=False)` is an
 async generator; each `yield` is one SSE event sent to the frontend. Event types: `tool_start`,
 `tool_end`, `session_title`, `itinerary_update`, `budget_update`, `flight_options`,
 `hotel_options`, `confirm_new_trip`, `token`, `done`, `error`.
 
-Provider selection: `run_agent_turn()` picks `generate` based on `settings.llm_provider`:
-- `gemini`: `google.genai.Client` with `HttpRetryOptions` (3 attempts, 1–3s delay on HTTP `503`).
-- `openrouter`: `chat_completions.generate_openrouter_content()` with `reasoning: {"enabled": False}`,
-  optional `fallback_model` routing (`models: [primary, fallback]`), one short retry on
-  `upstream_provider_shared_pool` 429s, and structured `ChatCompletionsRateLimitError` messages.
-- `nvidia`: `chat_completions.generate_nvidia_content()` streaming SSE from NVIDIA's Chat
-  Completions endpoint (`chat_template_kwargs` enabling thinking/effort when tools are supplied),
-  a 150s overall / 60s read / 10s connect timeout, and `NvidiaConnectionError` handling.
+`nvidia.generate()` is the only function that calls the model. It takes Chat Completions messages, reads
+the streamed reply and returns `{"content", "tool_calls"}`. The limits are 150s overall, 60s without any
+data and 10s to connect. Rate limits and lost connections raise `NvidiaUnavailableError`, and every
+error message is written to be shown to the user.
 
 Step by step:
 
@@ -234,15 +236,12 @@ Step by step:
    today's date and the coming weekends, and this turn makes no summary call. See §8.2 for why this is a hard gate rather than a prompt
    instruction.
 
-4. **Build the `contents` list** from the session's full message history
-   (`_build_contents()`), reconstructing `Content`/`Part`/`FunctionCall`/`FunctionResponse`
-   objects from the plain JSON stored in SQLite (which `chat_completions._messages()` translates
-   into OpenAI-shaped `messages` for OpenRouter/NVIDIA). Notably, Gemini's `thought_signature`
-   (an opaque continuity token for a specific tool-call exchange) is *not* persisted or replayed
-   — verified empirically to work fine across turns.
+4. **Build the message list** from the session's full history (`_build_messages()`). Saved rows already
+   match the Chat Completions format closely. Each tool call gets a fresh ID, and a call that never got
+   a result (the backend stopped mid-turn) gets an error result, because the API expects one per call.
 
-5. **The tool-calling loop**, up to `MAX_ITERATIONS = 20`: call the selected provider with
-   `tools=[_TOOL]` → if the response contains `function_call` parts, execute each one via
+5. **The tool-calling loop**, up to `MAX_ITERATIONS = 20`: call `nvidia.generate()` with
+   `tools=True` → if the reply has `tool_calls`, execute each one via
    `agent/registry.py`, stream `tool_start`/`tool_end`, persist results, and loop; if it's a plain
    text response, check whether an incomplete itinerary needs repair (see below), then save the
    final answer, yield `token` + `done`, and return.
@@ -276,12 +275,8 @@ Step by step:
 
 ### 5.5 `agent/tool_schemas.py` and `agent/registry.py`
 
-`tool_schemas.py` defines all 15 tools once, in OpenAI's `{"type": "function", "function": {...}}`
-shape (`TOOLS`). OpenRouter and NVIDIA Direct consume `TOOLS` directly via `chat_completions.py`,
-while `to_gemini_tool()` converts it into Gemini's `types.Tool` at import time, stripping keys
-Gemini's schema validator rejects (`additionalProperties` — Gemini's parameter schema is a stricter
-JSON-Schema subset than OpenAI's). Keeping one canonical OpenAI-shaped definition lets all three
-providers share identical tool schemas.
+`tool_schemas.py` defines all 16 tools once (`TOOLS`), in the `{"type": "function", "function": {...}}`
+shape the API expects, plus the progress text shown for each.
 
 `registry.py`'s `call_tool(name, args)` dispatches by name to the actual async/sync Python
 function in `tools/`, and `extract_itinerary(name, result)` recognizes which tools produce an
@@ -330,8 +325,8 @@ request address or key. `agent/notices.py` turns failed lookups into the itinera
 ### 5.7 `routers/`
 
 `chat.py`: `POST /api/chat/stream` wraps `run_agent_turn()` in a `StreamingResponse`
-(`text/event-stream`), one `data: {...}\n\n` line per yielded event, translating Gemini `503`
-`ServerError`s into a friendly overload message.
+(`text/event-stream`), one `data: {...}\n\n` line per yielded event, turning failures into
+messages that are safe to show.
 
 `trips.py`: plain CRUD over `database.py` — `GET/POST /api/sessions`, `GET/PATCH/DELETE
 /api/sessions/{id}`. `GET /api/sessions/{id}` attaches the session's `messages` (filtered to
@@ -407,9 +402,20 @@ Colours are CSS variables in `styles/global.css`: light values on `:root`, dark 
 
 ## 7. Setup & running
 
+### 7.1 On your own computer
+
 See the top-level `README.md`. Short version: `python -m pip install -r backend/requirements.txt`,
 copy `backend/backend.env.example` to `backend/backend.env` and fill in your keys, then run
 `python main.py` from `backend/`; separately `npm ci && npm run dev` in `frontend/`.
+
+### 7.2 Online
+
+The steps are in the top-level `README.md`. What matters about how it works:
+
+- **Railway** builds the `Dockerfile` and runs its `CMD` (plain `uvicorn`). The image sets
+  `DATABASE_PATH=/data/travel_agent.db`, `BACKUP_DIR=/data/backups`, `DAILY_MESSAGE_LIMIT=100` and
+  `REQUIRE_LOGIN=1`, so the app refuses to start without `PUBLIC_ACCESS=1` or a strong `APP_PASSWORD`.
+- **One process only.** Replies in progress and failed sign-ins are kept in memory, and SQLite is one file.
 
 ---
 
@@ -417,17 +423,13 @@ copy `backend/backend.env.example` to `backend/backend.env` and fill in your key
 
 ### 8.1 Why no MCP, no user accounts, no separate DB server
 
-The original architecture sketch for this project called for standing up real MCP servers per
-provider. Given this is a single-user local tool, that was a deliberate simplification: tools are
-plain async Python functions, organized and typed exactly as the MCP diagram grouped them, so
-wrapping them in real MCP servers later is mechanical if ever needed — without paying for that
-complexity (process lifecycle management, IPC) up front. Same logic for auth (none on your
-own machine, one shared password online) and the database (SQLite file, not Postgres).
+Given the small scale, simplicity won: tools are plain async Python functions behind one registry,
+without the process management that MCP servers would need. Same logic for auth (none on your
+own machine; one shared password or a random cookie per browser online) and the database (SQLite file, not Postgres).
 
 ### 8.2 Why hard guardrails instead of better prompting
 
-`gemini-3.5-flash-lite` was chosen for cost (see §8.3), but a cheap/fast model doesn't reliably
-self-regulate on soft instructions the way a larger model might. This showed up twice in practice:
+A model doesn't reliably follow soft instructions in a prompt. This showed up twice during development:
 
 - It kept calling `search_places` far past the point of having enough data (observed: 30+ calls
   in one turn before being manually interrupted), despite the system prompt saying "stop once you
@@ -437,32 +439,10 @@ self-regulate on soft instructions the way a larger model might. This showed up 
   literally impossible for that turn if essentials are missing — not a request the model can
   choose to ignore.
 
-The lesson generalized: for a cheap/fast model, prefer a deterministic check with a forced
-tool-free turn (or a synthetic tool error) over adding another sentence to the system prompt and
-hoping.
+The lesson: prefer a deterministic check with a forced tool-free turn (or a synthetic tool error) over
+adding another sentence to the system prompt and hoping.
 
-### 8.3 Provider history — why Groq → Gemini, why Amadeus → Duffel, why DuckDuckGo → LiteAPI
-
-- **LLM**: started on Groq (`openai/gpt-oss-120b`) per the original spec. Groq's account tier hard-
-  caps a single request at 8000 tokens (prompt + tools schema + completion combined) — and the
-  15-tool schema alone, plus a few tool results, blew past that almost immediately. Switched to
-  Gemini for the 1M-token context, which eliminated the entire class of problem rather than
-  requiring ever-more-aggressive context trimming.
-- **Flights/hotels**: started on Amadeus for Developers per the original spec, but Amadeus
-  decommissioned its free self-service portal in July 2026 (new signups are enterprise-only now).
-  Flights moved to Duffel (instant free test-mode signup). Hotels first moved to Duffel Stays too,
-  but that's gated behind a sales contact even on a paid Duffel account — so hotels moved again,
-  to LiteAPI, which has a genuinely instant, free, no-approval sandbox key.
-- **Hotels, second time**: before LiteAPI, hotels briefly used DuckDuckGo web search (same
-  approach as events/visa lookups) to avoid a third API signup. It worked, but DDG's rate-limiting
-  made it unreliable in practice (confirmed firsthand — not a hypothetical), so it was worth the
-  one more signup once LiteAPI was found.
-
-If Gemini's pricing/limits or any of these providers change again, the same "verify the actual
-API empirically before writing code against docs" approach that caught the Duffel Stays gap and
-the Gemini model-deprecation issue should be repeated rather than trusting documentation alone.
-
-### 8.4 Why itinerary/budget/flight-options are separate SSE events, not just part of the final message
+### 8.3 Why itinerary/budget/flight-options are separate SSE events, not just part of the final message
 
 Tool results land mid-turn, often many seconds before the model produces its final conversational
 text (which the system prompt explicitly tells it to keep short — the full itinerary is never
@@ -474,6 +454,11 @@ of the whole UI staying blank until the entire turn finishes.
 
 ## 9. Known limitations
 
+- **Visitors can lose their trips**: on a public copy the cookie is the only link between a browser and its
+  trips. There is no way to recover them or move them to another device without adding user accounts.
+- **The per-visitor limit is easy to reset** by clearing cookies. `DAILY_MESSAGE_LIMIT` is the real cap, and
+  one person could use it up for the day.
+- **Backups share the database's disk**, so losing the volume loses both. Use the host's own backups too.
 - **DuckDuckGo rate-limiting**: `search_events` and `get_travel_requirements` can return an error
   under repeated use from the same IP. Handled gracefully (the agent gets an error it can mention
   to the user), but there's no automatic retry/backoff beyond what the library does internally.
@@ -485,6 +470,7 @@ of the whole UI staying blank until the entire turn finishes.
   running old code after a restart, verify with a curl `OPTIONS` request (or any endpoint) that
   the actual response matches current code, and if not, fully close the terminal window (not just
   Ctrl+C) rather than trusting a same-window restart.
-- **`gemini-3.5-flash-lite` reliability**: see §8.2 — this model needs explicit code-level
-  guardrails for anything safety- or cost-relevant; don't assume a new soft instruction added to
-  `SYSTEM_PROMPT` alone will reliably change its behavior. Test empirically.
+- **One AI provider**: there is no automatic fallback. If NVIDIA is slow, rate-limited or down, the reply
+  stops with an explanation, anything already on the plan is kept, and the user can try again.
+- **The model needs guardrails in code** (see §8.2): don't assume a new instruction in `SYSTEM_PROMPT`
+  alone will reliably change its behavior. Test it.

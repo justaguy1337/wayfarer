@@ -321,29 +321,6 @@ TOOLS = [
 ]
 
 
-def _strip_unsupported_schema_keys(schema):
-    """Gemini rejects 'additionalProperties', which OpenAI's format allows."""
-    if isinstance(schema, dict):
-        return {k: _strip_unsupported_schema_keys(v) for k, v in schema.items() if k != "additionalProperties"}
-    if isinstance(schema, list):
-        return [_strip_unsupported_schema_keys(v) for v in schema]
-    return schema
-
-
-def to_gemini_tool():
-    from google.genai import types
-
-    declarations = [
-        types.FunctionDeclaration(
-            name=t["function"]["name"],
-            description=t["function"].get("description", ""),
-            parameters=_strip_unsupported_schema_keys(t["function"].get("parameters")),
-        )
-        for t in TOOLS
-    ]
-    return types.Tool(function_declarations=declarations)
-
-
 TOOL_PROGRESS_LABELS = {
     "search_places": "Finding places in {location}…",
     "get_place_details": "Checking place details…",

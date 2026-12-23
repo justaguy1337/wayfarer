@@ -6,23 +6,18 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from google.genai import errors, types
 
 import database
 import main
-from agent import chat_completions
+from agent import nvidia
 from agent.registry import TOOL_FUNCTIONS
 from config import settings
-from tests.test_agent_turn import call, reply
+from tests.test_agent_turn import call, text
 
 TRIP = {"destination": "Tokyo", "start_date": "2027-01-10", "end_date": "2027-01-10"}
 PLAN = call("optimize_itinerary", **TRIP, places=[{"name": "Park", "category": "park"}])
 HOTELS = call("search_hotels", location="Tokyo", check_in="2027-01-10", check_out="2027-01-11")
 FLIGHTS = call("search_flights", origin="BLR", destination="NRT", departure_date="2027-01-10")
-
-
-def text(value):
-    return reply(types.Part(text=value))
 
 
 def tool(result):
@@ -36,7 +31,7 @@ class ChatCase(unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         for name, value in (
-            ("database_path", os.path.join(folder, "test.db")), ("llm_provider", "openrouter"), ("openrouter_api_key", "test"),
+            ("database_path", os.path.join(folder, "test.db")), ("nvidia_api_key", "test"),
         ):
             self.enterContext(patch.object(settings, name, value))
         database.init_db()
@@ -47,14 +42,14 @@ class ChatCase(unittest.TestCase):
         script = [*script, text("Summary")]
         self.prompts = []
 
-        async def generate(**kwargs):
-            self.prompts.append("".join(p.text or "" for c in kwargs["contents"] for p in c.parts))
+        async def generate(messages, **_kwargs):
+            self.prompts.append("".join(m["content"] for m in messages if m["role"] != "system"))
             step = script.pop(0)
             if isinstance(step, Exception):
                 raise step
             return step
 
-        with patch.object(chat_completions, "generate_openrouter_content", generate):
+        with patch.object(nvidia, "generate", generate):
             response = self.client.post(
                 "/api/chat/stream", json={"session_id": self.session_id, "message": message, "force": True, **body}
             )
@@ -73,7 +68,7 @@ class ChatCase(unittest.TestCase):
 
 class ChatFailureTest(ChatCase):
     def test_empty_replies_are_explained_and_keep_the_plan(self):
-        for empty in (types.GenerateContentResponse(candidates=[]), text(""), text("  ")):
+        for empty in (text(""), text("  ")):
             events = self.chat(PLAN, empty)
             self.assertEqual(events[-1]["type"], "error")
             self.assertIn("empty reply", events[-1]["message"])
@@ -83,10 +78,7 @@ class ChatFailureTest(ChatCase):
         cases = {
             "Something went wrong": KeyError("secret detail"),
             "Couldn't save": sqlite3.OperationalError("disk I/O error secret detail"),
-            "GEMINI_API_KEY": errors.ClientError(403, {"error": {"message": "secret detail"}}),
-            "request limit": errors.ClientError(429, {"error": {"message": "secret detail"}}),
-            "temporarily": errors.ServerError(503, {"error": {"message": "secret detail"}}),
-            "OpenRouter down": RuntimeError("OpenRouter down"),
+            "NVIDIA down": RuntimeError("NVIDIA down"),
         }
         for expected, error in cases.items():
             with self.subTest(expected=expected):
@@ -209,14 +201,14 @@ class ChatFailureTest(ChatCase):
         self.chat(FLIGHTS, RuntimeError("down"))
         seen = []
 
-        async def generate(contents, **_kwargs):
-            seen.append(contents)
+        async def generate(messages, **_kwargs):
+            seen.append(messages)
             return text("Hello")
 
-        with patch.object(chat_completions, "generate_openrouter_content", generate):
+        with patch.object(nvidia, "generate", generate):
             self.client.post("/api/chat/stream", json={
                 "session_id": self.session_id, "message": "Tokyo trip", "force": True, "retry": True})
-        self.assertEqual([content.role for content in seen[0]], ["user"])
+        self.assertEqual([m["role"] for m in seen[0]], ["system", "user"])
 
     def test_retry_of_a_repeated_message_is_saved(self):
         self.chat(text("One"), message="continue")

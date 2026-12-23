@@ -1,6 +1,41 @@
 # Wayfarer
 
-Wayfarer is a local AI travel planner. Chat with it to research a trip and build a day-by-day itinerary with flight and hotel options, a budget, and a map. The React interface shows research progress as the FastAPI backend works. Trips and chat history are saved in SQLite.
+Wayfarer is an AI travel planner. Chat with it to research a trip and build a day-by-day itinerary with flight and hotel options, a budget, and a map. The React interface shows research progress as the FastAPI backend works. Trips and chat history are saved in SQLite.
+
+**Try it:** [wayfarer-productions.up.railway.app](https://wayfarer-productions.up.railway.app). No sign-up is needed. Each browser sees only its own trips and can send 10 messages a day.
+
+You can also [run it on your own computer](#run-locally) or [put your own copy online](#put-it-online).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    page["React page"]
+    api["FastAPI<br/>visitor check + daily limits"]
+    loop["Agent loop<br/>up to 20 steps, limit per tool"]
+    llm["NVIDIA LLM"]
+    tools["Tool registry<br/>argument checks, safe errors"]
+    travel["Travel APIs<br/>places, routes, weather,<br/>flights, hotels, web search"]
+    planner["Planning code<br/>schedule, budget, validation"]
+    db[("SQLite<br/>trips / messages / usage")]
+
+    page -->|message| api
+    api --> loop
+    loop -->|"messages + tools"| llm
+    llm -->|final answer| loop
+    llm -->|tool call| tools
+    tools --> travel
+    tools --> planner
+    tools -->|result| loop
+    loop -->|"history, checked plans"| db
+    loop -.->|"live progress (SSE)"| page
+```
+
+1. The page sends a message. FastAPI checks that the trip belongs to this browser and that the daily limits aren't used up.
+2. The agent loop asks for the starting city, dates and budget if any are missing. Otherwise it sends the conversation and the list of tools to the NVIDIA model.
+3. The model either answers or asks for a tool. Tools call travel services, or run ordinary Python code for schedules, budgets and checks.
+4. Each result goes back to the model. A plan is saved only if it covers every day of the trip.
+5. Progress, the plan and the final answer stream to the page as they are ready.
 
 ## Run locally
 
@@ -15,15 +50,9 @@ cd backend
 python -m pip install -r requirements.txt
 ```
 
-For a new setup, copy [`backend/backend.env.example`](backend/backend.env.example) to `backend/backend.env`. Choose a model provider and add its key to that file (`backend/backend.env` overrides any `.env` file in the project root or `backend/`).
+For a new setup, copy [`backend/backend.env.example`](backend/backend.env.example) to `backend/backend.env`. Add your [NVIDIA API key](https://build.nvidia.com) as `NVIDIA_API_KEY` (`backend/backend.env` overrides any `.env` file in the project root or `backend/`).
 
-| `LLM_PROVIDER` | API key | Default model |
-| --- | --- | --- |
-| `gemini` | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
-| `openrouter` | `OPENROUTER_API_KEY` | `particle-ai/particle-1:free` |
-| `nvidia` | `NVIDIA_API_KEY` | `nvidia/nemotron-3-ultra-550b-a55b` |
-
-If `LLM_PROVIDER` is unset, the backend selects OpenRouter when its key is present and Gemini otherwise. OpenRouter defaults to `baidu/ernie-5.5-flash-preview:free` as a fallback (set `OPENROUTER_FALLBACK_MODEL=` to disable fallback). The environment template lists model overrides.
+The default model is `nvidia/nemotron-3-ultra-550b-a55b`. Set `NVIDIA_MODEL` to use another one.
 
 Add the travel keys for the lookups you want to use.
 
@@ -65,56 +94,72 @@ From `backend/`, run the backend tests.
 python -m unittest discover -s tests -t .
 ```
 
-## Put it online as a private demo
+## Put it online
 
-The [`Dockerfile`](Dockerfile) packages the page and the backend as one app behind a shared password. Everyone who signs in sees the same trips, so share the password only with people you trust.
+The [`Dockerfile`](Dockerfile) packages the page and the backend as one app. It needs a host that runs Docker, provides HTTPS and keeps `/data` on a permanent disk. The live copy runs on Railway.
 
-### Free: Render and Backblaze B2
+### Choose who can open it
 
-[`render.yaml`](render.yaml) runs the app on Render's free plan. That plan can't keep files, so [Litestream](https://litestream.io) copies the trips to Backblaze B2 as they change and brings them back when the app starts.
+| Setting | Who can open it | Trips |
+| --- | --- | --- |
+| `PUBLIC_ACCESS=1` | Everyone | Private to each browser |
+| `APP_PASSWORD` (at least 12 characters) | People with the password | Shared by everyone who signs in |
+
+Set one of them, or the online copy won't start. If both are set, `PUBLIC_ACCESS` wins and the password is ignored.
+
+### Railway
 
 1. Push the project to GitHub.
-2. In [Backblaze B2](https://www.backblaze.com/cloud-storage), create a **private** bucket and set its lifecycle to **Keep only the last version of the file**. Note its name and endpoint (like `s3.us-west-004.backblazeb2.com`).
-3. Create an application key with read and write access to that bucket only. The key is shown once.
-4. In Render, choose **New > Blueprint** and pick the repository and branch.
-5. Fill in the values it asks for:
-   - `STORAGE_BUCKET`, `STORAGE_ENDPOINT`, `STORAGE_KEY_ID` (`keyID`) and `STORAGE_KEY` (`applicationKey`) from Backblaze.
-   - `APP_PASSWORD`: a new password of at least 12 characters.
-   - `LLM_PROVIDER` and the API keys you use, from `backend/backend.env`. Leave the rest blank. If `backend.env` also sets a model name, add it under **Environment**.
-6. Open the address Render gives you and sign in.
+2. In [Railway](https://railway.com), choose **New Project > Deploy from GitHub repo** and pick the repository. The first deployment fails until the settings below are in place.
+3. Right-click the project canvas, choose **Volume**, attach it to the service and set the mount path to `/data`. Without it, every deployment erases the trips.
+4. In the service's **Variables** tab, add:
+   - `PUBLIC_ACCESS=1` or `APP_PASSWORD`
+   - `NVIDIA_API_KEY`
+   - the travel keys you use, from `backend/backend.env`
+5. Don't copy `DATABASE_PATH`, `HOST` or `PORT` from `backend.env`. The local `DATABASE_PATH` would save trips outside the volume.
+6. In **Settings > Deploy**, make sure **Custom Start Command** is empty and set **Healthcheck Path** to `/api/health`.
+7. Click **Deploy**, then choose **Settings > Networking > Generate Domain** to get the address.
+8. Create a trip, redeploy, and check that the trip is still there.
 
-- The app sleeps after 15 minutes without visitors, and the next visit takes about a minute to load.
-- If the storage settings are wrong or Backblaze can't be reached, the app doesn't start, so it never replaces your trips with an empty list. The reason is in Render's logs.
-- New code goes online only when you choose **Manual Deploy**. Do it when nobody is using the app, because changes made during a deploy can be lost.
+Every push to `main` goes live automatically and stops any reply in progress.
 
-### Any host with a permanent disk
+If the healthcheck fails, open the failed deployment's **Deploy Logs**:
 
-The app also works on any host that runs Docker, provides HTTPS and keeps `/data` on a persistent disk. It needs no storage settings there. The first message of each day saves a backup to `/data/backups`, and the last seven are kept. They're on the same disk, so also use your host's disk snapshots.
+| Message | Fix |
+| --- | --- |
+| `Set APP_PASSWORD to at least 12 characters` | Set `PUBLIC_ACCESS` to exactly `1`, or use a longer password. |
+| `unable to open database file` | Remove `DATABASE_PATH` and check that the volume is mounted at `/data`. |
 
-### Everywhere
+### Limits
 
-- Run a single copy of the app.
 - The online copy stops after 100 messages a day in total. Change `DAILY_MESSAGE_LIMIT` to adjust it.
+- With `PUBLIC_ACCESS`, each browser can send 10 messages a day. Change `VISITOR_DAILY_LIMIT` to adjust it. Clearing cookies resets that count, so `DAILY_MESSAGE_LIMIT` is what caps your total AI use.
+- Three replies can run at once. Run a single copy of the app, because replies in progress are kept in memory.
+- Everyone uses your API keys, so check that each provider's terms allow a public site.
 - Changing `APP_PASSWORD` signs everyone out.
 
-### Open it to everyone
+## Where data is kept
 
-Set `PUBLIC_ACCESS=1` to remove the password. Each browser then gets its own private trips.
+| Place | What it holds |
+| --- | --- |
+| Your computer | `backend/travel_agent.db`: trips made while running locally. They never sync with an online copy. |
+| The host's disk (`/data`) | The online copy's trips, chats, budgets and message counts, for every visitor |
+| The visitor's browser | The light or dark theme, and a sign-in cookie or a random visitor ID. No trips. |
 
-- Visitors lose access to their trips if they clear their cookies or switch browser or device.
-- Each browser can send 10 messages a day. Change `VISITOR_DAILY_LIMIT` to adjust it. Clearing cookies resets that count, so `DAILY_MESSAGE_LIMIT` is what caps your total AI use.
-- Trips made while the password was on are kept but hidden. They come back if you remove `PUBLIC_ACCESS`.
-- Everyone uses your API keys, so check that each provider's terms allow a public site.
+- With `PUBLIC_ACCESS`, the visitor ID is what links a browser to its trips. Visitors who clear their cookies or switch browser or device lose access, although the trips stay in the database.
+- Trips are private from other visitors, not from whoever runs the app. Messages also go to NVIDIA, and searches go to the travel services.
+- Trips made with a password are hidden, not deleted, while `PUBLIC_ACCESS` is on.
+- The first message of each day saves a backup to `/data/backups`, and the last seven are kept. They're on the same disk as the database, so also use your host's own backups.
 
 ## How trip planning works
 
-- The [agent loop](backend/agent/orchestrator.py) supports Gemini, OpenRouter, and NVIDIA Direct (via [chat completions](backend/agent/chat_completions.py)), runs Python tools requested by the model, and streams grouped research progress and itinerary updates to React.
+- The [agent loop](backend/agent/orchestrator.py) calls an NVIDIA-hosted model (via [`nvidia.py`](backend/agent/nvidia.py)), runs Python tools requested by the model, and streams grouped research progress and itinerary updates to React.
 - New `"New trip"` sessions are automatically titled from the user's destination prompt, and follow-up messages for a different destination prompt you to start a new trip or continue in the current one.
 - Travel tools fetch places, routes, weather, events, visa leads, flights, and hotels, and convert flight prices to the requested currency when an exchange rate is available.
 - The planner checks coverage before saving an itinerary. Unplanned dates trigger a repair pass (or are rejected without saving if still incomplete), while requested rest days are allowed.
 - Schedules start 90 minutes after landing and end 3 hours before the return flight. Nearby places share a day, with gaps estimated from straight-line distance, and places that look closed are flagged when opening hours are available. Flight times you type in the chat override the ones found by search, and the plan says so when flight times are unknown.
 - If a lookup fails, planning continues and the itinerary lists what needs checking.
-- SQLite stores trips, messages, itineraries, and budgets in `backend/travel_agent.db` by default. Trips are shared by everyone who can open the app, unless `PUBLIC_ACCESS` keeps them private to each browser.
+- SQLite stores trips, messages, itineraries, and budgets. See [where data is kept](#where-data-is-kept).
 
 For architecture details, tool internals, SSE events, and design notes, see [`detailed_readme.md`](detailed_readme.md).
 

@@ -3,34 +3,29 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from google.genai import types
-
 import database
-from agent import chat_completions, orchestrator
+from agent import nvidia, orchestrator
 from agent.registry import TOOL_FUNCTIONS
 from config import settings
 
 
-def reply(*parts):
-    return types.GenerateContentResponse(
-        candidates=[types.Candidate(content=types.Content(role="model", parts=list(parts)))]
-    )
+def text(value):
+    return {"content": value, "tool_calls": []}
 
 
 def call(name, **args):
-    return reply(types.Part(function_call=types.FunctionCall(id=name, name=name, args=args)))
+    return {"content": "", "tool_calls": [{"id": name, "name": name, "args": args}]}
 
 
 class AgentTurnTest(unittest.IsolatedAsyncioTestCase):
     async def run_turn(self, script):
-        async def generate(**_kwargs):
+        async def generate(_messages, **_kwargs):
             return script.pop(0)
 
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(settings, "database_path", os.path.join(folder, "test.db")), \
-                patch.object(settings, "llm_provider", "openrouter"), \
-                patch.object(settings, "openrouter_api_key", "test"), \
-                patch.object(chat_completions, "generate_openrouter_content", generate):
+                patch.object(settings, "nvidia_api_key", "test"), \
+                patch.object(nvidia, "generate", generate):
             database.init_db()
             session_id = database.create_session()
             events = [e async for e in orchestrator.run_agent_turn(session_id, "Tokyo trip", force=True)]
@@ -45,7 +40,7 @@ class AgentTurnTest(unittest.IsolatedAsyncioTestCase):
 
         searches = [call("search_hotels", location="Sydney", check_in="2027-01-04", check_out="2027-01-05") for _ in range(5)]
         with patch.dict(TOOL_FUNCTIONS, search_hotels=search_hotels):
-            events, _ = await self.run_turn([*searches, reply(types.Part(text="Done")), reply(types.Part(text="Summary"))])
+            events, _ = await self.run_turn([*searches, text("Done"), text("Summary")])
         self.assertEqual(len(ran), 3)
         self.assertEqual([e["type"] for e in events if e["type"].startswith("tool_")], ["tool_start", "tool_end"] * 3)
 
@@ -57,8 +52,8 @@ class AgentTurnTest(unittest.IsolatedAsyncioTestCase):
                  places=[{"name": "Park", "category": "park"}], landing_time="2027-01-10T14:00"),
             call("modify_itinerary", day_number=1, add_activity=added, itinerary={
                 "destination": "Tokyo", "start_date": "2027-01-10", "end_date": "2027-01-10", "days": [day]}),
-            reply(types.Part(text="Done")),
-            reply(types.Part(text="Summary")),
+            text("Done"),
+            text("Summary"),
         ])
         self.assertEqual(saved["days"][0]["activities"], [added])
         self.assertEqual(saved["landing_time"], "2027-01-10T14:00")
@@ -75,8 +70,8 @@ class AgentTurnTest(unittest.IsolatedAsyncioTestCase):
             call("search_flights", origin="BLR", destination="NRT", departure_date="2027-01-10"),
             call("optimize_itinerary", destination="Tokyo", start_date="2027-01-10", end_date="2027-01-10",
                  places=[{"name": "Park", "category": "park"}], flight={"id": "off_7", "price": 100}),
-            reply(types.Part(text="Done")),
-            reply(types.Part(text="Summary")),
+            text("Done"),
+            text("Summary"),
         ]
 
         async def search_flights(**_kwargs):

@@ -6,7 +6,6 @@ import sqlite3
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from google.genai import errors
 
 import database
 from agent.orchestrator import run_agent_turn
@@ -99,13 +98,6 @@ def _error_message(exc: Exception) -> str:
         return "That took too long, so Wayfarer stopped. Anything already on your plan is saved. Try again."
     if isinstance(exc, httpx.RequestError):
         return "Couldn't reach the AI model. Check your internet connection and try again."
-    if isinstance(exc, errors.APIError):
-        if exc.code == 429:
-            return "Gemini's request limit was reached. Wait a little, then try again."
-        if exc.code in (401, 403) or "API key" in str(exc):
-            return "Gemini rejected GEMINI_API_KEY in backend.env. Check the key, then restart the backend."
-        if exc.code >= 500:
-            return "Gemini is temporarily overloaded. Try again in a moment."
     return "Something went wrong while planning. Your saved trip is unchanged, so try again."
 
 
