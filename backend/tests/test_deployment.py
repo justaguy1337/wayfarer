@@ -83,6 +83,73 @@ class LoginTest(ChatCase):
                     auth.check_config()
 
 
+class PublicTest(ChatCase):
+    def setUp(self):
+        super().setUp()  # self.session_id was made before the site opened to everyone, so it has no owner
+        for name, value in (("public_access", True), ("app_password", PASSWORD), ("visitor_daily_limit", 2)):
+            self.enterContext(patch.object(settings, name, value))
+        self.other = TestClient(main.app)
+
+    def open_trip(self, client):
+        return client.post("/api/sessions", json={}).json()["id"]
+
+    def titles(self, client):
+        return [trip["title"] for trip in client.get("/api/sessions").json()]
+
+    def test_each_browser_sees_only_its_own_trips(self):
+        mine, theirs = self.open_trip(self.client), self.open_trip(self.other)
+        self.assertEqual(len({mine, theirs, self.session_id}), 3)
+        self.assertEqual([t["id"] for t in self.client.get("/api/sessions").json()], [mine])
+        self.assertEqual(self.client.get(f"/api/sessions/{mine}").status_code, 200)
+
+    def test_knowing_a_trips_address_is_not_enough(self):
+        mine = self.open_trip(self.client)
+        for trip in (mine, self.session_id):
+            for method, url, body in (
+                ("GET", f"/api/sessions/{trip}", None), ("PATCH", f"/api/sessions/{trip}", {"title": "x"}),
+                ("DELETE", f"/api/sessions/{trip}", None), ("GET", f"/api/chat/{trip}/stream", None),
+                ("POST", "/api/chat/stream", {"session_id": trip, "message": "hi"}),
+            ):
+                finished = chat.Run("secret plans")
+                finished.publish(None)
+                with self.subTest(method=method, url=url), patch.object(chat, "running", {trip: finished}):
+                    self.assertEqual(self.other.request(method, url, json=body).status_code, 404)
+        self.assertEqual(self.titles(self.client), ["New trip"])
+
+    def test_the_browser_id_is_kept_out_of_reach(self):
+        response = self.client.post("/api/sessions", json={})
+        cookie = response.headers["set-cookie"].lower()
+        self.assertIn("httponly", cookie)
+        self.assertIn("samesite=strict", cookie)
+        self.assertNotIn("owner", response.json())
+        self.assertNotEqual(self.client.cookies[auth.VISITOR_COOKIE], "")
+        self.other.cookies.set(auth.VISITOR_COOKIE, "")
+        self.assertEqual(self.titles(self.other), [])
+
+    def test_one_visitor_cannot_use_up_everyones_messages(self):
+        self.enterContext(patch.object(settings, "daily_message_limit", 3))
+        old = self.session_id
+        self.session_id = self.open_trip(self.client)
+        for _ in range(2):
+            self.assertEqual(self.chat(text("Where from?"), force=False)[-1]["type"], "done")
+        for _ in range(3):
+            self.assertIn("your 2 messages", self.chat(force=False)[0]["message"])
+        self.client = self.other
+        self.session_id = self.open_trip(self.client)
+        self.assertEqual(self.chat(text("Where from?"), force=False)[-1]["type"], "done")
+        self.assertIn("Today's message limit", self.chat(force=False)[0]["message"])
+        self.assertEqual(database.get_messages(old), [])
+
+    def test_it_starts_without_a_password(self):
+        with patch.object(settings, "require_login", True), patch.object(settings, "app_password", ""):
+            auth.check_config()
+
+    def test_the_page_is_told_whether_trips_are_private(self):
+        self.assertTrue(self.client.get("/api/health").json()["public"])
+        with patch.object(settings, "public_access", False):
+            self.assertFalse(self.client.get("/api/health").json()["public"])
+
+
 class LimitTest(ChatCase):
     def errors(self, events):
         return [e["message"] for e in events if e["type"] == "error"]

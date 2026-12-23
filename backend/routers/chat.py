@@ -4,12 +4,14 @@ import logging
 import sqlite3
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from google.genai import errors
 
 import database
 from agent.orchestrator import run_agent_turn
+from auth import own_trip, visitor
+from config import settings
 from models import ChatRequest
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -56,11 +58,13 @@ running: dict[str, Run] = {}
 tasks: set[asyncio.Task] = set()  # Python can drop a task that nothing refers to
 
 
-def _refusal(session_id: str) -> str | None:
+def _refusal(session_id: str, owner: str) -> str | None:
     if session_id in running:
         return "Wayfarer is still answering your last message on this trip. Wait for it to finish, then try again."
     if len(running) >= MAX_RUNNING:
         return "Wayfarer is busy with other trips. Try again in a minute."
+    if owner and not database.count_visitor_message(owner):
+        return f"You've used your {settings.visitor_daily_limit} messages for today. Your trips are saved, so come back tomorrow."
     if not database.count_message():
         return "Today's message limit has been reached. Your trips are saved, so come back tomorrow."
     return None
@@ -137,16 +141,15 @@ def _stream(run: Run) -> StreamingResponse:
 
 
 @router.post("/stream")
-async def chat_stream(req: ChatRequest):
-    if database.get_session(req.session_id) is None:
-        raise HTTPException(status_code=404, detail="Session not found")
+async def chat_stream(req: ChatRequest, owner: str = Depends(visitor)):
+    own_trip(req.session_id, owner)
 
     current = running.get(req.session_id)
     if current and req.retry and current.message == req.message:
         return _stream(current)
 
     run = Run(req.message)
-    if refusal := _refusal(req.session_id):
+    if refusal := _refusal(req.session_id, owner):
         run.publish({"type": "error", "message": refusal})
         run.publish(None)
         return _stream(run)
@@ -159,8 +162,9 @@ async def chat_stream(req: ChatRequest):
 
 
 @router.get("/{session_id}/stream")
-async def follow_chat(session_id: str):
+async def follow_chat(session_id: str, owner: str = Depends(visitor)):
     """Rejoins a reply that is still being written, for example after the page was refreshed."""
+    own_trip(session_id, owner)
     if (run := running.get(session_id)) is None:
         raise HTTPException(status_code=404, detail="That reply has already finished.")
     return _stream(run)

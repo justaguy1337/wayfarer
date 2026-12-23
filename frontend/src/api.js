@@ -28,6 +28,7 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  health: () => request("/api/health"),
   login: (password) => request("/api/login", { method: "POST", body: JSON.stringify({ password }) }),
   listSessions: () => request("/api/sessions"),
   createSession: (title) => request("/api/sessions", { method: "POST", body: JSON.stringify({ title }) }),

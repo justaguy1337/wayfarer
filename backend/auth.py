@@ -1,16 +1,24 @@
-"""One shared password for an online copy. Without APP_PASSWORD the app stays open, for use on your own computer."""
+"""Who may open the app, and whose trips they see.
+
+APP_PASSWORD puts one shared password on an online copy. PUBLIC_ACCESS opens it to everyone instead, and keeps
+each browser's trips private. With neither, the app stays open, for use on your own computer.
+"""
 
 import hashlib
 import hmac
+import secrets
 import time
 from functools import lru_cache
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+import database
 from config import settings
 
 COOKIE = "wayfarer_login"
+VISITOR_COOKIE = "wayfarer_visitor"
+VISITOR_SECONDS = 365 * 24 * 3600
 LOGIN_SECONDS = 7 * 24 * 3600
 MAX_FAILURES = 20
 FAILURE_WINDOW = 15 * 60
@@ -28,7 +36,7 @@ class LoginRequest(BaseModel):
 
 
 def check_config() -> None:
-    if settings.require_login and len(settings.app_password) < MIN_PASSWORD_LENGTH:
+    if settings.require_login and not settings.public_access and len(settings.app_password) < MIN_PASSWORD_LENGTH:
         raise RuntimeError(f"Set APP_PASSWORD to at least {MIN_PASSWORD_LENGTH} characters before putting Wayfarer online.")
 
 
@@ -55,8 +63,28 @@ def valid_token(token: str) -> bool:
 
 
 def require_login(request: Request) -> None:
-    if settings.app_password and not valid_token(request.cookies.get(COOKIE, "")):
+    if settings.app_password and not settings.public_access and not valid_token(request.cookies.get(COOKIE, "")):
         raise HTTPException(status_code=401, detail="Sign in to continue.")
+
+
+def visitor(request: Request, response: Response) -> str:
+    """The owner of this browser's trips. Empty unless the app is public, because then everyone shares them."""
+    if not settings.public_access:
+        return ""
+    owner = request.cookies.get(VISITOR_COOKIE) or secrets.token_urlsafe(32)
+    # Sent every time, so the year starts again with each visit.
+    response.set_cookie(
+        VISITOR_COOKIE, owner, max_age=VISITOR_SECONDS, httponly=True, samesite="strict", secure=request.url.scheme == "https",
+    )
+    return owner
+
+
+def own_trip(session_id: str, owner: str) -> dict:
+    """Someone else's trip looks the same as one that doesn't exist."""
+    session = database.get_session(session_id)
+    if session is None or session.pop("owner") != owner:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return session
 
 
 @router.post("/login")

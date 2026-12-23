@@ -47,6 +47,7 @@ SESSION_COLUMN_MIGRATIONS = {
     "trip_summary": "TEXT",
     "flight_options": "TEXT",
     "hotel_options": "TEXT",
+    "owner": "TEXT NOT NULL DEFAULT ''",  # the browser it belongs to on a public copy, otherwise empty
 }
 
 
@@ -75,13 +76,22 @@ def _today() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
 
+def _count(key: str) -> int:
+    with get_db() as conn:
+        return conn.execute(
+            "INSERT INTO usage VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET messages = messages + 1 RETURNING messages",
+            (key,),
+        ).fetchone()[0]
+
+
+def count_visitor_message(owner: str) -> bool:
+    """Like count_message, for one browser. Clearing cookies resets it, so the limit for everyone still matters."""
+    return _count(f"{_today()} {owner}") <= settings.visitor_daily_limit
+
+
 def count_message() -> bool:
     """Counts one message towards today's limit. Returns False if the limit was already reached."""
-    with get_db() as conn:
-        count = conn.execute(
-            "INSERT INTO usage VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET messages = messages + 1 RETURNING messages",
-            (_today(),),
-        ).fetchone()[0]
+    count = _count(_today())
     if count == 1 and settings.backup_dir:
         try:
             _back_up()
@@ -99,34 +109,34 @@ def _back_up() -> None:
         old.unlink()
 
 
-def create_session(title: str = "New trip") -> str:
+def create_session(title: str = "New trip", owner: str = "") -> str:
     session_id = str(uuid.uuid4())
     now = time.time()
     with get_db() as conn:
         conn.execute(
-            "INSERT INTO sessions (id, title, itinerary, budget, created_at, updated_at) VALUES (?, ?, NULL, NULL, ?, ?)",
-            (session_id, title, now, now),
+            "INSERT INTO sessions (id, title, itinerary, budget, created_at, updated_at, owner) VALUES (?, ?, NULL, NULL, ?, ?, ?)",
+            (session_id, title, now, now, owner),
         )
     return session_id
 
 
-def reuse_empty_session() -> str | None:
+def reuse_empty_session(owner: str = "") -> str | None:
     """An unused "New trip" moved to the top of the list, so opening the app doesn't pile up blank trips."""
     with get_db() as conn:
         row = conn.execute(
-            """SELECT id FROM sessions s WHERE title = ? AND itinerary IS NULL
+            """SELECT id FROM sessions s WHERE title = ? AND owner = ? AND itinerary IS NULL
                AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id = s.id) ORDER BY updated_at DESC""",
-            (DEFAULT_TRIP_TITLE,),
+            (DEFAULT_TRIP_TITLE, owner),
         ).fetchone()
         if row:
             conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (time.time(), row["id"]))
         return row["id"] if row else None
 
 
-def list_sessions() -> list[dict]:
+def list_sessions(owner: str = "") -> list[dict]:
     with get_db() as conn:
         rows = conn.execute(
-            "SELECT id, title, created_at, updated_at FROM sessions ORDER BY updated_at DESC"
+            "SELECT id, title, created_at, updated_at FROM sessions WHERE owner = ? ORDER BY updated_at DESC", (owner,)
         ).fetchall()
         return [dict(r) for r in rows]
 

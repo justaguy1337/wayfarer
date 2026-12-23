@@ -97,6 +97,15 @@ The app also works on any host that runs Docker, provides HTTPS and keeps `/data
 - The online copy stops after 100 messages a day in total. Change `DAILY_MESSAGE_LIMIT` to adjust it.
 - Changing `APP_PASSWORD` signs everyone out.
 
+### Open it to everyone
+
+Set `PUBLIC_ACCESS=1` to remove the password. Each browser then gets its own private trips.
+
+- Visitors lose access to their trips if they clear their cookies or switch browser or device.
+- Each browser can send 10 messages a day. Change `VISITOR_DAILY_LIMIT` to adjust it. Clearing cookies resets that count, so `DAILY_MESSAGE_LIMIT` is what caps your total AI use.
+- Trips made while the password was on are kept but hidden. They come back if you remove `PUBLIC_ACCESS`.
+- Everyone uses your API keys, so check that each provider's terms allow a public site.
+
 ## How trip planning works
 
 - The [agent loop](backend/agent/orchestrator.py) supports Gemini, OpenRouter, and NVIDIA Direct (via [chat completions](backend/agent/chat_completions.py)), runs Python tools requested by the model, and streams grouped research progress and itinerary updates to React.
@@ -105,7 +114,7 @@ The app also works on any host that runs Docker, provides HTTPS and keeps `/data
 - The planner checks coverage before saving an itinerary. Unplanned dates trigger a repair pass (or are rejected without saving if still incomplete), while requested rest days are allowed.
 - Schedules start 90 minutes after landing and end 3 hours before the return flight. Nearby places share a day, with gaps estimated from straight-line distance, and places that look closed are flagged when opening hours are available. Flight times you type in the chat override the ones found by search, and the plan says so when flight times are unknown.
 - If a lookup fails, planning continues and the itinerary lists what needs checking.
-- SQLite stores trips, messages, itineraries, and budgets in `backend/travel_agent.db` by default. Trips aren't separated by user, so an online copy is for one person or a trusted group.
+- SQLite stores trips, messages, itineraries, and budgets in `backend/travel_agent.db` by default. Trips are shared by everyone who can open the app, unless `PUBLIC_ACCESS` keeps them private to each browser.
 
 For architecture details, tool internals, SSE events, and design notes, see [`detailed_readme.md`](detailed_readme.md).
 

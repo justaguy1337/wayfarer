@@ -38,7 +38,7 @@ def database_unavailable(_request: Request, exc: sqlite3.Error):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "public": settings.public_access}
 
 
 app.include_router(auth.router)

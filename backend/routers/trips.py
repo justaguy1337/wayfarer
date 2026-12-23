@@ -1,6 +1,7 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends
 
 import database
+from auth import own_trip, visitor
 from models import CreateSessionRequest, RenameSessionRequest
 from routers import chat
 from tools.currency import preferred_currency
@@ -10,23 +11,21 @@ router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
 
 @router.get("")
-def list_sessions():
-    return database.list_sessions()
+def list_sessions(owner: str = Depends(visitor)):
+    return database.list_sessions(owner)
 
 
 @router.post("")
-def create_session(req: CreateSessionRequest):
+def create_session(req: CreateSessionRequest, owner: str = Depends(visitor)):
     title = req.title or database.DEFAULT_TRIP_TITLE
-    session_id = title == database.DEFAULT_TRIP_TITLE and database.reuse_empty_session()
-    session_id = session_id or database.create_session(title)
-    return database.get_session(session_id)
+    session_id = title == database.DEFAULT_TRIP_TITLE and database.reuse_empty_session(owner)
+    session_id = session_id or database.create_session(title, owner)
+    return own_trip(session_id, owner)
 
 
 @router.get("/{session_id}")
-async def get_session(session_id: str):
-    session = database.get_session(session_id)
-    if session is None:
-        raise HTTPException(status_code=404, detail="Session not found")
+async def get_session(session_id: str, owner: str = Depends(visitor)):
+    session = own_trip(session_id, owner)
     session["messages"] = [
         m for m in database.get_messages(session_id) if m["role"] in ("user", "assistant") and m["content"]
     ]
@@ -46,17 +45,15 @@ async def get_session(session_id: str):
 
 
 @router.patch("/{session_id}")
-def rename_session(session_id: str, req: RenameSessionRequest):
-    if database.get_session(session_id) is None:
-        raise HTTPException(status_code=404, detail="Session not found")
+def rename_session(session_id: str, req: RenameSessionRequest, owner: str = Depends(visitor)):
+    own_trip(session_id, owner)
     database.rename_session(session_id, req.title)
-    return database.get_session(session_id)
+    return own_trip(session_id, owner)
 
 
 @router.delete("/{session_id}")
-async def delete_session(session_id: str):
-    if database.get_session(session_id) is None:
-        raise HTTPException(status_code=404, detail="Session not found")
+async def delete_session(session_id: str, owner: str = Depends(visitor)):
+    own_trip(session_id, owner)
     chat.stop(session_id)
     database.delete_session(session_id)
     return {"ok": True}

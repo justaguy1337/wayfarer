@@ -8,7 +8,7 @@ each piece of behavior — for whoever picks this codebase up next, including fu
 
 ## 1. What this is
 
-Wayfarer is an AI travel planner for one person, or a trusted group sharing one password online. A FastAPI backend runs an agentic loop
+Wayfarer is an AI travel planner for one person, a trusted group sharing one password online, or the public. A FastAPI backend runs an agentic loop
 against Google Gemini, OpenRouter, or NVIDIA Direct, calling 15 tools (real provider APIs +
 deterministic internal logic) to research and build a day-by-day itinerary. A React/Vite frontend
 shows the agent's research happening live (streamed tool-by-tool over SSE) and renders the
@@ -117,6 +117,7 @@ on `localhost` or `127.0.0.1`, for the development server; online, the page and 
 that lasts seven days and is signed with a key derived from the password, so nothing is stored and a
 new password signs everyone out. Every trip and chat address needs it. Twenty wrong passwords in 15
 minutes pause new sign-ins for everyone, without affecting people already signed in.
+With `PUBLIC_ACCESS=1` there is no sign-in, and a random cookie keeps each browser's trips private.
 
 `routers/chat.py` allows one reply at a time per trip and three overall, and counts messages against
 `DAILY_MESSAGE_LIMIT` in the `usage` table, so deleting trips doesn't reset the count. It sends a
@@ -162,6 +163,7 @@ non-empty and `gemini` otherwise (`nvidia` can be chosen explicitly).
 | `HOST` / `PORT` | `main.py` | — |
 | `DATABASE_PATH` | `database.py` | — (defaults to `backend/travel_agent.db`; a relative path counts from `backend/`) |
 | `APP_PASSWORD`, `REQUIRE_LOGIN` | `auth.py` | — (online copies only) |
+| `PUBLIC_ACCESS`, `VISITOR_DAILY_LIMIT` | `auth.py`, `routers/chat.py` | — (public copies only; the limit defaults to 10) |
 | `DAILY_MESSAGE_LIMIT`, `BACKUP_DIR` | `database.py` | — (off unless set) |
 | `STORAGE_BUCKET`, `STORAGE_ENDPOINT`, `STORAGE_KEY_ID`, `STORAGE_KEY` | `litestream.yml` | Backblaze B2 (only for hosts without a permanent disk) |
 
@@ -174,7 +176,7 @@ Two tables, no ORM:
 
 ```sql
 sessions (id, title, itinerary, budget, trip_summary, flight_options, hotel_options,
-          created_at, updated_at)
+          created_at, updated_at, owner)
 messages (id, session_id, role, content, tool_calls, tool_call_id, name, created_at)
 ```
 
@@ -184,7 +186,10 @@ separate concept for any of the three; deleting a session deletes its whole conv
 New sessions start with `DEFAULT_TRIP_TITLE = "New trip"`, and `rename_session(..., only_if_default=True)`
 lets the orchestrator auto-title a trip once without clobbering manual renames.
 
-**Migrations**: `trip_summary`, `flight_options`, `hotel_options` were added after the initial
+`owner` is empty unless `PUBLIC_ACCESS=1`, when it holds the browser's random `wayfarer_visitor` cookie.
+Every route that takes a trip ID must check it with `auth.own_trip()`.
+
+**Migrations**: `trip_summary`, `flight_options`, `hotel_options`, `owner` were added after the initial
 schema. Since `CREATE TABLE IF NOT EXISTS` doesn't add columns to an already-existing table,
 `SESSION_COLUMN_MIGRATIONS` + a `PRAGMA table_info` check in `init_db()` adds any missing columns
 on startup. Add new session-level columns there, not in `SCHEMA`, so existing `.db` files upgrade

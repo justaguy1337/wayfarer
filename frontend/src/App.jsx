@@ -23,6 +23,7 @@ export default function App() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState(null);
   const [signedOut, setSignedOut] = useState(false);
+  const [isPublic, setIsPublic] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState(null);
   const [tripSummary, setTripSummary] = useState(null);
   const shellRef = useRef(null);
@@ -51,6 +52,8 @@ export default function App() {
   }
 
   function start() {
+    // Only changes a note in the sidebar, so a failure here can be ignored.
+    api.health().then((h) => setIsPublic(h.public), () => {});
     return attempt(async () => {
       const list = await api.listSessions();
       setSessions(list);
@@ -301,6 +304,7 @@ export default function App() {
         busy={isStreaming}
         onRename={handleRename}
         onDelete={handleDelete}
+        isPublic={isPublic}
       />
       {isNewTrip ? (
         <StartScreen key={activeId} composer={composer} />

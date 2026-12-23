@@ -36,6 +36,8 @@ class Settings:
     # For an online copy. The defaults suit running it on your own computer.
     app_password: str = os.getenv("APP_PASSWORD", "")
     require_login: bool = os.getenv("REQUIRE_LOGIN", "") == "1"
+    public_access: bool = os.getenv("PUBLIC_ACCESS", "") == "1"  # no password, and trips are private to each browser
+    visitor_daily_limit: int = int(os.getenv("VISITOR_DAILY_LIMIT") or 10)  # only with public_access
     daily_message_limit: int = int(os.getenv("DAILY_MESSAGE_LIMIT") or 0)  # 0 means no limit
     backup_dir: str = os.getenv("BACKUP_DIR", "")
 

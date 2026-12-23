@@ -11,7 +11,7 @@ function relativeTime(ts) {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
-export default function Sidebar({ sessions, activeId, onSelect, onCreate, busy, onRename, onDelete }) {
+export default function Sidebar({ sessions, activeId, onSelect, onCreate, busy, onRename, onDelete, isPublic }) {
   const [editingId, setEditingId] = useState(null);
   const [editValue, setEditValue] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -101,7 +101,11 @@ export default function Sidebar({ sessions, activeId, onSelect, onCreate, busy, 
         ))}
       </ul>
 
-      <p className="sidebar-footer">{import.meta.env.DEV ? "Trips are saved on this computer." : "Trips are shared with everyone who can open this app."}</p>
+      <p className="sidebar-footer">
+        {isPublic
+          ? "Only this browser can open your trips. Clearing its cookies removes your access to them."
+          : import.meta.env.DEV ? "Trips are saved on this computer." : "Trips are shared with everyone who can open this app."}
+      </p>
     </aside>
   );
 }

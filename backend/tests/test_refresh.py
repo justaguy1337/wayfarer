@@ -39,7 +39,7 @@ class RefreshTest(ChatCase):
         asyncio.run(main())
 
     def send(self, message="Goa trip", **options):
-        return chat.chat_stream(ChatRequest(session_id=self.session_id, message=message, **options))
+        return chat.chat_stream(ChatRequest(session_id=self.session_id, message=message, **options), "")
 
     async def read(self, response, count=None):
         events = []
@@ -62,11 +62,11 @@ class RefreshTest(ChatCase):
     def test_the_plan_is_finished_when_the_page_leaves(self):
         async def steps():
             await self.refresh(await self.send())
-            self.assertEqual((await trips.get_session(self.session_id))["running"], "Goa trip")
+            self.assertEqual((await trips.get_session(self.session_id, ""))["running"], "Goa trip")
             self.finish.set()
             self.summary.set()
             await asyncio.gather(*chat.tasks)
-            self.assertIsNone((await trips.get_session(self.session_id))["running"])
+            self.assertIsNone((await trips.get_session(self.session_id, ""))["running"])
 
         self.run_page(steps)
         self.assertEqual(self.replies(), ["Your plan"])
@@ -74,7 +74,7 @@ class RefreshTest(ChatCase):
     def test_a_returning_page_sees_everything_from_the_start(self):
         async def steps():
             await self.refresh(await self.send())
-            pages = [asyncio.create_task(self.read(await chat.follow_chat(self.session_id))) for _ in range(2)]
+            pages = [asyncio.create_task(self.read(await chat.follow_chat(self.session_id, ""))) for _ in range(2)]
             await asyncio.sleep(0.01)
             self.finish.set()
             self.summary.set()
@@ -105,7 +105,7 @@ class RefreshTest(ChatCase):
     def test_following_a_finished_trip_says_so(self):
         async def steps():
             with self.assertRaises(HTTPException) as caught:
-                await chat.follow_chat(self.session_id)
+                await chat.follow_chat(self.session_id, "")
             self.assertEqual(caught.exception.status_code, 404)
 
         self.run_page(steps)
@@ -113,7 +113,7 @@ class RefreshTest(ChatCase):
     def test_deleting_a_trip_stops_its_reply(self):
         async def steps():
             await self.refresh(await self.send())
-            await trips.delete_session(self.session_id)
+            await trips.delete_session(self.session_id, "")
             await asyncio.gather(*chat.tasks, return_exceptions=True)
             self.assertEqual(chat.running, {})
 
