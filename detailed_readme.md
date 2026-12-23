@@ -163,6 +163,7 @@ non-empty and `gemini` otherwise (`nvidia` can be chosen explicitly).
 | `DATABASE_PATH` | `database.py` | — (defaults to `backend/travel_agent.db`; a relative path counts from `backend/`) |
 | `APP_PASSWORD`, `REQUIRE_LOGIN` | `auth.py` | — (online copies only) |
 | `DAILY_MESSAGE_LIMIT`, `BACKUP_DIR` | `database.py` | — (off unless set) |
+| `STORAGE_BUCKET`, `STORAGE_ENDPOINT`, `STORAGE_KEY_ID`, `STORAGE_KEY` | `litestream.yml` | Backblaze B2 (only for hosts without a permanent disk) |
 
 No key needed for currency (`tools/currency.py`, hits Frankfurter directly) or web search
 (`tools/events.py`, `tools/travel_requirements.py`, via `ddgs`, which is retried once because it sometimes returns nothing).

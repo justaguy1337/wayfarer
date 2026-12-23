@@ -11,6 +11,8 @@ COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ ./
 COPY --from=page /app/frontend/dist /app/frontend/dist
+# Only used on hosts without a permanent disk (see backend/litestream.yml).
+COPY --from=litestream/litestream:0.5.21 /usr/local/bin/litestream /usr/local/bin/litestream
 ENV REQUIRE_LOGIN=1 DAILY_MESSAGE_LIMIT=100 DATABASE_PATH=/data/travel_agent.db BACKUP_DIR=/data/backups PYTHONUNBUFFERED=1
 RUN mkdir -p /data
 # One process only: the login and busy checks are kept in memory.

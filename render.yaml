@@ -3,13 +3,19 @@ services:
   - type: web
     name: wayfarer
     runtime: docker
-    plan: starter # the free plan can't keep files, so trips would be lost
+    plan: free # it can't keep files, so Litestream keeps the trips in online storage
+    dockerCommand: litestream replicate -config litestream.yml
+    autoDeployTrigger: "off" # two copies run for a minute during a deploy, so pick a quiet moment yourself
     healthCheckPath: /api/health
-    disk:
-      name: trips
-      mountPath: /data
-      sizeGB: 1
     envVars:
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_ENDPOINT # for example s3.us-west-004.backblazeb2.com
+        sync: false
+      - key: STORAGE_KEY_ID
+        sync: false
+      - key: STORAGE_KEY
+        sync: false
       - key: APP_PASSWORD
         sync: false
       - key: LLM_PROVIDER # openrouter, gemini or nvidia

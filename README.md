@@ -67,17 +67,34 @@ python -m unittest discover -s tests -t .
 
 ## Put it online as a private demo
 
-The [`Dockerfile`](Dockerfile) packages the page and the backend as one app behind a shared password. Everyone who signs in sees the same trips, so share the password only with people you trust. [`render.yaml`](render.yaml) sets it up on Render, which needs a paid plan because the free one can't keep files.
+The [`Dockerfile`](Dockerfile) packages the page and the backend as one app behind a shared password. Everyone who signs in sees the same trips, so share the password only with people you trust.
+
+### Free: Render and Backblaze B2
+
+[`render.yaml`](render.yaml) runs the app on Render's free plan. That plan can't keep files, so [Litestream](https://litestream.io) copies the trips to Backblaze B2 as they change and brings them back when the app starts.
 
 1. Push the project to GitHub.
-2. In Render, choose **New > Blueprint** and pick the repository and branch.
-3. Fill in the values it asks for. Use a new password of at least 12 characters for `APP_PASSWORD`, set `LLM_PROVIDER`, and copy the API keys you use from `backend/backend.env`. Leave the rest blank. If `backend.env` also sets a model name, add it under **Environment**.
-4. Open the address Render gives you and sign in.
+2. In [Backblaze B2](https://www.backblaze.com/cloud-storage), create a **private** bucket and set its lifecycle to **Keep only the last version of the file**. Note its name and endpoint (like `s3.us-west-004.backblazeb2.com`).
+3. Create an application key with read and write access to that bucket only. The key is shown once.
+4. In Render, choose **New > Blueprint** and pick the repository and branch.
+5. Fill in the values it asks for:
+   - `STORAGE_BUCKET`, `STORAGE_ENDPOINT`, `STORAGE_KEY_ID` (`keyID`) and `STORAGE_KEY` (`applicationKey`) from Backblaze.
+   - `APP_PASSWORD`: a new password of at least 12 characters.
+   - `LLM_PROVIDER` and the API keys you use, from `backend/backend.env`. Leave the rest blank. If `backend.env` also sets a model name, add it under **Environment**.
+6. Open the address Render gives you and sign in.
 
-Any other host works if it runs Docker, provides HTTPS and keeps `/data` on a persistent disk. Run a single copy of the app.
+- The app sleeps after 15 minutes without visitors, and the next visit takes about a minute to load.
+- If the storage settings are wrong or Backblaze can't be reached, the app doesn't start, so it never replaces your trips with an empty list. The reason is in Render's logs.
+- New code goes online only when you choose **Manual Deploy**. Do it when nobody is using the app, because changes made during a deploy can be lost.
 
+### Any host with a permanent disk
+
+The app also works on any host that runs Docker, provides HTTPS and keeps `/data` on a persistent disk. It needs no storage settings there. The first message of each day saves a backup to `/data/backups`, and the last seven are kept. They're on the same disk, so also use your host's disk snapshots.
+
+### Everywhere
+
+- Run a single copy of the app.
 - The online copy stops after 100 messages a day in total. Change `DAILY_MESSAGE_LIMIT` to adjust it.
-- The first message of each day saves a backup to `/data/backups`, and the last seven are kept. They're on the same disk, so also use your host's disk snapshots.
 - Changing `APP_PASSWORD` signs everyone out.
 
 ## How trip planning works
