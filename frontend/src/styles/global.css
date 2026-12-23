@@ -232,6 +232,16 @@ main:focus {
   transition: none !important;
 }
 
+::view-transition {
+  pointer-events: none; /* clicks still work while the theme fades */
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.5s;
+  animation-timing-function: ease-in-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
