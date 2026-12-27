@@ -200,41 +200,48 @@ async def _missing_essentials(rows: list[dict]) -> str | None:
     today = date.today()
     friday = today + timedelta(days=(4 - today.weekday()) % 7)
     weekends = ", ".join(f"{friday + timedelta(weeks=i):%d %b %Y}" for i in range(10))
-    chat = [f"{r['role']}: {shorten(r['content'], 600)}" for r in rows if r["role"] in ("user", "assistant") and r["content"]]
+    said = "\n".join(f"- {shorten(r['content'], 600)}" for r in rows if r["role"] == "user" and r["content"])
+    # Only the latest question, because the model mistakes the examples in older ones for the user's answers.
+    asked = next((shorten(r["content"], 600) for r in reversed(rows) if r["role"] == "assistant" and r["content"]), "(nothing yet)")
     prompt = (
         "You are an AI travel planner deciding whether to start planning. You need three essentials: the starting "
         "city, dates or duration, and a budget (or 'no limit').\n\n"
         f"Today is {today:%A %d %B %Y}. Upcoming Fridays: {weekends}.\n\n"
-        "Conversation so far:\n" + "\n".join(chat[-8:]) + "\n\n"
-        "Line 1 is for the app: 'MISSING: ' and whichever of origin, dates, budget the conversation has not given, "
-        "or 'MISSING: none'. Travelers, pace and interests are never missing, and an approximate answer counts as "
-        "given. If the user leaves the choices to you ('you decide', 'surprise me'), always write 'MISSING: none', "
-        "even with no dates or budget. After 'MISSING: none', stop.\n"
-        "Otherwise, from line 2, write the next message to the user, under 90 words, as four parts with a blank line "
+        f"Your last question, whose example reply is not something the user said:\n{asked}\n\n"
+        f"Everything the user has said, oldest first:\n{said}\n\n"
+        "Start with exactly these four lines for the app, keeping the English labels. After each label, copy what the "
+        "user said about it in any of their messages, or write MISSING if none of them mention it:\n"
+        "DESTINATION: the places they want to visit or stop over in ('via').\n"
+        "ORIGIN: the city they start from. Any other place they name, even misspelled or without 'from', is the origin.\n"
+        "DATES: any dates, month or number of days, even if approximate.\n"
+        "BUDGET: any amount, or no limit.\n"
+        "If the user leaves the choices to you ('you decide', 'surprise me'), write 'any' for whatever they haven't said. "
+        "If no line says MISSING, stop there.\n"
+        "Otherwise, continue with the next message to the user, under 90 words, as four parts with a blank line "
         "between them:\n"
         "1. One specific remark about their trip that helps them decide, such as the season or what suits their group. "
         "No thanks, greetings or praise.\n"
-        "2. A bullet list, each line starting with '- ', with one short question for each item your MISSING line names "
+        "2. A bullet list, each line starting with '- ', with one short question for each line marked MISSING "
         "and nothing else. If their dates are vague, suggest one or two real date ranges that match what they said, "
         "using the dates above. Name a public holiday only if you are sure of its date.\n"
         "3. One sentence saying what you will assume about travelers, pace and interests they haven't given, so they "
         "can correct you instead of answering. Don't ask about these.\n"
-        "4. A one-line example reply that fills in only the missing items for this trip.\n"
+        "4. A one-line example reply that fills in only the missing items for this trip with realistic values, never placeholders in brackets.\n"
         "Use plain Markdown without headings, emojis or HTML. Don't quote prices or temperatures, or judge whether a "
         "budget is enough, because nothing has been looked up yet.\n"
-        "Write everything after line 1, including the example, in the language of this message: "
+        "Write everything after those four lines, including the example, in the language of this message: "
         f"{shorten(rows[-1]['content'], 200)}"
     )
     try:
-        reply = await nvidia.generate([{"role": "user", "content": prompt}], temperature=0.4, max_tokens=300)
+        reply = await nvidia.generate([{"role": "user", "content": prompt}], temperature=0.4, max_tokens=400)
         text = reply["content"].strip()
-        verdict, _, question = text.partition("\n")
-        missing = verdict.upper().replace("*", "").partition("MISSING:")
-        if not missing[1]:
-            return text or None  # the model skipped the first line, so this is the question itself
-        if missing[2].strip(" .") in ("", "NONE"):
+        lines, found = text.splitlines(), {}
+        while lines and (not lines[0].strip() or (fact := re.match(r"\W*(DESTINATION|ORIGIN|DATES|BUDGET)\W*:(.*)", lines[0], re.IGNORECASE))):
+            if lines.pop(0).strip():
+                found[fact[1].upper()] = fact[2]
+        if found and not any("MISSING" in value.upper() for label, value in found.items() if label != "DESTINATION"):
             return None
-        return question.strip() or None
+        return "\n".join(lines).strip() or None  # with no labels at all, this is the question itself
     except nvidia.NvidiaUnavailableError:
         raise
     except Exception:

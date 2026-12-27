@@ -229,8 +229,9 @@ Step by step:
    codes/symbols/names and appends the display/budget currency to `SYSTEM_PROMPT`.
 
 3. **Missing-essentials gate** (only if there's no itinerary yet, and not forced):
-   `_missing_essentials()` checks the last eight chat messages for the
-   blocking essentials — origin, budget, dates/duration. If any are missing, the turn **never
+   `_missing_essentials()` has the model copy out what the user said about the
+   blocking essentials — origin, budget, dates/duration — from all their messages, plus only the latest
+   question, because example replies in older questions were mistaken for answers. If any are missing, the turn **never
    calls a single tool**: it saves the classifier's own clarifying question directly as the
    assistant's reply and returns. The question is written for that trip in the same call, using
    today's date and the coming weekends, and this turn makes no summary call. See §8.2 for why this is a hard gate rather than a prompt
