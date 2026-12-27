@@ -40,6 +40,8 @@ async def generate(messages: list[dict], *, tools: bool = False, temperature: fl
         ):
             if response.status_code == 429:
                 raise NvidiaUnavailableError("NVIDIA is rate-limiting requests. Please try again shortly.")
+            if response.status_code == 404:
+                raise RuntimeError("NVIDIA no longer offers this AI model. The site owner needs to set NVIDIA_MODEL to another one.")
             if response.status_code >= 500:
                 raise RuntimeError("NVIDIA's model endpoint is temporarily unavailable. Please try again.")
             if not response.is_success:

@@ -52,7 +52,7 @@ class NvidiaTest(unittest.IsolatedAsyncioTestCase):
         bad_args = stream({"tool_calls": [{"index": 0, "id": "a", "function": {"name": "x", "arguments": "[]"}}]})
         for response, retryable, expected in (
             (httpx.Response(429), True, "rate-limiting"), (httpx.Response(503), False, "unavailable"),
-            (httpx.Response(401), False, "API key"), (httpx.ConnectError("x"), True, "connection"),
+            (httpx.Response(401), False, "API key"), (httpx.Response(404), False, "NVIDIA_MODEL"), (httpx.ConnectError("x"), True, "connection"),
             (httpx.ReadTimeout("x"), True, "too long"), (cut_off, True, "before finishing"),
             (stream({"content": "Hi"}, finish="length"), True, "before finishing"),
             (stream(), False, "empty"), (bad_args, False, "invalid"),

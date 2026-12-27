@@ -11,7 +11,7 @@ load_dotenv(BASE_DIR / "backend.env", override=True)
 
 class Settings:
     nvidia_api_key: str = os.getenv("NVIDIA_API_KEY", "").strip()
-    nvidia_model: str = os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
+    nvidia_model: str = os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b")
 
     geoapify_api_key: str = os.getenv("GEOAPIFY_API_KEY", "")
     tomtom_api_key: str = os.getenv("TOMTOM_API_KEY", "")

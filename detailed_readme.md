@@ -1,8 +1,8 @@
 # Wayfarer — Detailed Technical Reference
 
-This is the deep-dive companion to the top-level `README.md` (which covers setup, deployment and where data is kept). This
-document explains *how* the system works, *why* it's built the way it is, and where to look for
-each piece of behavior — for whoever picks this codebase up next, including future-you.
+This is the deep-dive companion to the top-level `README.md` (which covers what it does and local setup).
+This document explains how the system works, why it's built the way it is, how it is deployed, and where
+to look for each piece of behavior.
 
 ---
 
@@ -64,7 +64,7 @@ FastAPI backend (main.py)
 | Layer | Choice | Why |
 |---|---|---|
 | Backend framework | FastAPI + uvicorn | async-native, plays well with streaming and async tool calls |
-| LLM | NVIDIA-hosted `nvidia/nemotron-3-ultra-550b-a55b` | supports tool calling through a standard Chat Completions API, so plain `httpx` is enough and no SDK is needed |
+| LLM | NVIDIA-hosted `nvidia/nemotron-3.5-super-vl-120b-a12b` | supports tool calling through a standard Chat Completions API, so plain `httpx` is enough and no SDK is needed |
 | Frontend | React + Vite | fast dev loop, no framework overhead needed for a single-page app |
 | Storage | SQLite (stdlib `sqlite3`, no ORM) | small scale, zero-ops, file-based |
 | Map | MapLibre + OpenFreeMap (OpenStreetMap data) | free, no API key; labels follow the browser's language |
@@ -157,7 +157,7 @@ imported everywhere as `from config import settings`.
 | Env var | Used by | Get it at |
 |---|---|---|
 | `NVIDIA_API_KEY` | `agent/nvidia.py` | build.nvidia.com |
-| `NVIDIA_MODEL` | same | — (defaults to `nvidia/nemotron-3-ultra-550b-a55b`) |
+| `NVIDIA_MODEL` | same | — (defaults to `nvidia/nemotron-3.5-super-vl-120b-a12b`) |
 | `GEOAPIFY_API_KEY` | `tools/places.py`, `tools/geocode.py` | myprojects.geoapify.com |
 | `TOMTOM_API_KEY` | `tools/routing.py` | developer.tomtom.com |
 | `OPENWEATHER_API_KEY` | `tools/weather.py` | home.openweathermap.org/api_keys |
@@ -406,16 +406,45 @@ Colours are CSS variables in `styles/global.css`: light values on `:root`, dark 
 
 See the top-level `README.md`. Short version: `python -m pip install -r backend/requirements.txt`,
 copy `backend/backend.env.example` to `backend/backend.env` and fill in your keys, then run
-`python main.py` from `backend/`; separately `npm ci && npm run dev` in `frontend/`.
+`python main.py` from `backend/`; separately `npm ci && npm run dev` in `frontend/`. If you change the
+backend `PORT`, set `VITE_API_BASE` in `frontend/.env` to match.
 
 ### 7.2 Online
 
-The steps are in the top-level `README.md`. What matters about how it works:
+The `Dockerfile` runs on any host that provides HTTPS and a permanent disk. The live copy runs on Railway:
+
+1. Create a project from the GitHub repository and attach a volume mounted at `/data`. Without the volume,
+   every deployment erases the trips.
+2. Add `NVIDIA_API_KEY`, the travel keys, and one of the access settings below. Don't set `DATABASE_PATH`,
+   which would move the database off the volume.
+3. Leave **Custom Start Command** empty and set the healthcheck path to `/api/health`.
+4. Generate a domain. Every push to `main` then deploys automatically and stops replies in progress.
+
+| Setting | Who can open it | Trips |
+| --- | --- | --- |
+| `PUBLIC_ACCESS=1` | Everyone; `APP_PASSWORD` is ignored | Private to each browser |
+| `APP_PASSWORD` (at least 12 characters) | People with the password | Shared by everyone who signs in |
+
+How it works:
 
 - **Railway** builds the `Dockerfile` and runs its `CMD` (plain `uvicorn`). The image sets
   `DATABASE_PATH=/data/travel_agent.db`, `BACKUP_DIR=/data/backups`, `DAILY_MESSAGE_LIMIT=100` and
   `REQUIRE_LOGIN=1`, so the app refuses to start without `PUBLIC_ACCESS=1` or a strong `APP_PASSWORD`.
 - **One process only.** Replies in progress and failed sign-ins are kept in memory, and SQLite is one file.
+- **Limits.** `DAILY_MESSAGE_LIMIT` caps messages for everyone, and `VISITOR_DAILY_LIMIT` (10) caps each
+  browser on a public copy. Everyone uses the owner's API keys.
+- **If NVIDIA withdraws the model** (HTTP 404), set `NVIDIA_MODEL` to another one that supports tool calling.
+
+### 7.3 Where data is kept
+
+| Place | What it holds |
+| --- | --- |
+| Local machine | `backend/travel_agent.db`. It never syncs with an online copy. |
+| Host volume (`/data`) | The online database for every visitor, and seven daily backups |
+| Visitor's browser | The theme, and a sign-in cookie or random visitor ID. No trips. |
+
+Trips are private from other visitors, not from whoever runs the app. Messages are sent to NVIDIA, and
+searches to the travel services.
 
 ---
 
